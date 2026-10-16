@@ -160,7 +160,7 @@ App 不設定固定的 pin 數量上限。macOS 會決定合併後的選單列�
 
 已搭配此 app 驗證的 OMP 供應商報表包含 **Claude（Anthropic）、OpenAI／Codex、Google Antigravity、Grok 與 Cursor**。App 不透過供應商的桌面 app 發現或認證這些帳號；資料來源是 agent 的用量報表。可用性取決於 OMP 版本、已授權帳號與安裝的用量 adapter，而不是供應商桌面 app 的當下登入狀態。這不保證每種訂閱方案或已授權帳號都能被發現。
 
-**Agent 的本機 token 統計不等於訂閱配額。** App 顯示的是供應商經由 agent 回報的限制，不會從本機 token 消耗推算剩餘額度。Anthropic 直接訂閱與 Antigravity 內的 Claude 共用池是不同來源；API key 支出也不能與訂閱配額混為一談。
+**Agent 的本機 token 統計不等於訂閱配額。** App 顯示的是供應商經由 agent 回報的限制，不會從本機 token 消耗推算剩餘額度。Anthropic 直接訂閱與 Antigravity 內的 Claude 共用池是不同來源；Antigravity 的 Gemini 4 Argon 每週額度同樣獨立於一般 Gemini 額度，會單獨列出。API key 支出也不能與訂閱配額混為一談。
 
 ### 更新頻率與資料品質
 

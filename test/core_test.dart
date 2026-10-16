@@ -110,22 +110,37 @@ void main() {
     test(
       'Antigravity model pools retain distinct window labels after caching',
       () {
+        Map<String, dynamic> bucket(
+          String counter,
+          String id,
+          String window,
+          String label, {
+          bool shared = false,
+        }) => {
+          ..._limit(
+            id: 'google-antigravity:$counter:default:$id',
+            window: window,
+            shared: shared,
+            group: shared ? '$id:$window' : null,
+            durationMs: window == '5h' ? 18000000 : 604800000,
+          ),
+          'label': label,
+        };
         final limits = [
-          for (final (model, label, shared) in [
-            ('gemini', 'Gemini', false),
-            ('3p', 'Claude & GPT (shared)', true),
-          ])
-            for (final window in ['5h', 'weekly'])
-              {
-                ..._limit(
-                  id: 'google-antigravity:$model:$window',
-                  window: window,
-                  shared: shared,
-                  group: shared ? '$model:$window' : null,
-                  durationMs: window == '5h' ? 18000000 : 604800000,
-                ),
-                'label': label,
-              },
+          for (final window in ['5h', 'weekly']) ...[
+            bucket('google', 'gemini-$window', window, 'Gemini'),
+            for (final counter in ['anthropic', 'openai'])
+              bucket(
+                counter,
+                '3p-$window',
+                window,
+                'Claude & GPT (shared)',
+                shared: true,
+              ),
+          ],
+          // OMP reports separately metered Gemini pools with the same label.
+          bucket('google', 'gemini-argon-wtu-weekly', 'weekly', 'Gemini'),
+          bucket('google', 'gemini-future-weekly', 'weekly', 'Gemini'),
         ];
         final snapshot = _snapshot([
           _report(provider: 'google-antigravity', limits: limits),
@@ -135,15 +150,14 @@ void main() {
           UsageSnapshot.fromJson(snapshot.toJson()).accounts.single,
         ]) {
           final labels = account.limits.map(account.limitLabel).toList();
-          expect(labels.toSet(), hasLength(4));
-          for (final limit in account.limits) {
-            final label = account.limitLabel(limit);
-            expect(
-              label,
-              startsWith(limit.windowId == '5h' ? '5h · ' : 'week · '),
-            );
-            expect(label, contains(limit.label));
-          }
+          expect(labels.take(5), [
+            '5h · Gemini',
+            '5h · Third Party',
+            'week · Gemini',
+            'week · Third Party',
+            'week · Gemini 4 Argon',
+          ]);
+          expect(labels.toSet(), hasLength(6));
         }
       },
     );

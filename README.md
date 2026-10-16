@@ -160,7 +160,7 @@ Official provider logos identify subscriptions. Automatic colors follow the menu
 
 OMP provider reports exercised with the app include **Claude (Anthropic), OpenAI / Codex, Google Antigravity, Grok, and Cursor**. Provider desktop apps are not used to discover or authenticate these accounts: the source is the agent's usage report. Availability depends on your OMP version, authenticated accounts, and installed usage adapters—not the provider desktop app's current login. This does not guarantee that every subscription plan or authorized account is discoverable.
 
-**An agent's local token statistics are not subscription quota.** The app displays provider limits reported through the agent rather than deriving remaining allowances from local token spend. Anthropic-direct subscriptions and Claude pools inside Antigravity are distinct sources; API-key spend and subscription limits must not be conflated either.
+**An agent's local token statistics are not subscription quota.** The app displays provider limits reported through the agent rather than deriving remaining allowances from local token spend. Anthropic-direct subscriptions and Claude pools inside Antigravity are distinct sources; Antigravity's weekly Gemini 4 Argon quota is likewise a separate pool from its regular Gemini quota and has its own row. API-key spend and subscription limits must not be conflated either.
 
 ### Refresh and data quality
 

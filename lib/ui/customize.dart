@@ -134,7 +134,7 @@ class _PinEditorState extends State<PinEditor> {
                 DropdownMenuItem(
                   value: limit.id,
                   child: Text(
-                    '${account!.limitLabel(limit)}${limit.shared ? ' · 共用' : ''}',
+                    account!.limitLabel(limit),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),

@@ -628,7 +628,7 @@ class UsageController extends ChangeNotifier {
       if (hidden.contains(limit.id) && status == 'ok') continue;
       limits.add({
         'id': limit.id,
-        'label': '${account.limitLabel(limit)}${limit.shared ? ' · 共用' : ''}',
+        'label': account.limitLabel(limit),
         'value': value,
         'reset': switch (limit.resetState(now)) {
           ResetState.unknown => '無重置時間',

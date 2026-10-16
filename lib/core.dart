@@ -221,9 +221,8 @@ class UsageAccount {
       'weekly' => 'week',
       final id => id,
     };
-    return window == null || window.isEmpty
-        ? limit.label
-        : '$window · ${limit.label}';
+    final pool = _antigravityPoolLabel(limit);
+    return window == null || window.isEmpty ? pool : '$window · $pool';
   }
 
   static UsageAccount fromJson(Map<String, dynamic> json) => UsageAccount(
@@ -371,7 +370,8 @@ class UsageSnapshot {
         final ownsAccountMetadata =
             supportsResetCredits &&
             _reportMetadataBelongsTo(metadata, identity, grouped.length == 1);
-        final ownsOAuthReminder = provider == 'anthropic' && ownsAccountMetadata;
+        final ownsOAuthReminder =
+            provider == 'anthropic' && ownsAccountMetadata;
         final issue = !known
             ? '用量無法可靠歸屬帳號，不能永久釘選。'
             : incomplete
@@ -1160,6 +1160,23 @@ UsageLimit _ompLimit(Map<String, dynamic> json, DateTime? fetchedAt) {
     usedFraction: _finiteNumber(amount['usedFraction']),
     remainingFraction: _finiteNumber(amount['remainingFraction']),
   );
+}
+
+// OMP labels every Gemini bucket "Gemini"; separately metered pools such as the
+// weekly Gemini 4 Argon quota differ only by the bucket id ending the limit id.
+// OMP marks only the third-party (3p) Claude/GPT pool as shared.
+String _antigravityPoolLabel(UsageLimit limit) {
+  if (limit.shared) return 'Third Party';
+  final bucket = limit.id.substring(limit.id.lastIndexOf(':') + 1);
+  final window = limit.windowId;
+  if (limit.label != 'Gemini' ||
+      window == null ||
+      !bucket.endsWith('-$window')) {
+    return limit.label;
+  }
+  final pool = bucket.substring(0, bucket.length - window.length - 1);
+  if (pool == 'gemini') return limit.label;
+  return pool.startsWith('gemini-argon') ? 'Gemini 4 Argon' : pool;
 }
 
 bool _identityKnown(Map<String, dynamic> identity) =>
