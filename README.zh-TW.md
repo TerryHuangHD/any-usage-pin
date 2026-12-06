@@ -331,6 +331,7 @@ App／DMG 的公證及更新流程已在本機實際驗證：隔離的 build-2 a
 | Cursor | [Cursor 品牌規範](https://cursor.com/brand)與 [brand assets](https://ptht05hbb1ssoooe.public.blob.vercel-storage.com/assets/brand/cursor-brand-assets.zip)，使用 2D Cube 圖示 |
 | Grok | 來自[官方 xAI 網站](https://x.ai/)的 Grok 圖示 |
 | Antigravity | [官方 Google Antigravity 圖示](https://antigravity.google/assets/image/antigravity-logo.png) |
+| OpenCode Go | [OpenCode 官方品牌規範](https://opencode.ai/brand)的方形標誌，採用透明版本 |
 
 ### 授權
 

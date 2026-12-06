@@ -17,6 +17,7 @@ const _subscriptionAssets = {
   'google-antigravity': 'assets/providers/google-antigravity.png',
   'xai-oauth': 'assets/providers/xai-oauth.png',
   'cursor': 'assets/providers/cursor.png',
+  'opencode-go': 'assets/providers/opencode-go.png',
 };
 
 class SubscriptionIcon extends StatelessWidget {

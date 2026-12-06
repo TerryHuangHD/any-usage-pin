@@ -332,6 +332,7 @@ Provider marks remain the property of their respective owners. Their use identif
 | Cursor | [Cursor brand guidelines](https://cursor.com/brand) and [brand assets](https://ptht05hbb1ssoooe.public.blob.vercel-storage.com/assets/brand/cursor-brand-assets.zip), using the 2D Cube |
 | Grok | Grok mark from the [official xAI website](https://x.ai/) |
 | Antigravity | [Official Google Antigravity icon](https://antigravity.google/assets/image/antigravity-logo.png) |
+| OpenCode Go | Square mark from the [official OpenCode brand guidelines](https://opencode.ai/brand), using its transparent treatment |
 
 ### License
 

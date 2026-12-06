@@ -1490,7 +1490,7 @@ private enum StatusArtwork {
   static func logo(for provider: String) -> NSImage? {
     if let image = logos[provider] { return image }
     switch provider {
-    case "anthropic", "openai-codex", "google-antigravity", "xai-oauth", "cursor": break
+    case "anthropic", "openai-codex", "google-antigravity", "xai-oauth", "cursor", "opencode-go": break
     default:
       return NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)
     }
