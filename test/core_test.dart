@@ -422,10 +422,6 @@ void main() {
           snapshot.accounts.every((account) => !account.identityKnown),
           isTrue,
         );
-        expect(
-          snapshot.accounts.every((account) => account.issue != null),
-          isTrue,
-        );
       },
     );
 

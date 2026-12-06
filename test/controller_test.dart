@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:any_usage_pin/controller.dart';
 import 'package:any_usage_pin/core.dart';
+import 'package:any_usage_pin/ui/customize.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -192,6 +196,133 @@ void main() {
     final missing = (controller.pinView(pin)['layers'] as List).single as Map;
     expect(missing['text'], '無重置時間');
     expect(missing['fraction'], isNull);
+  });
+
+  UsageSnapshot openCodeGoUsage(List<double> remaining) =>
+      UsageSnapshot.fromOmpJson({
+        'generatedAt': observed.millisecondsSinceEpoch,
+        'reports': [
+          for (final fraction in remaining)
+            {
+              'provider': 'opencode-go',
+              'fetchedAt': observed.millisecondsSinceEpoch,
+              'metadata': {'planType': 'OpenCode Go'},
+              'limits': [
+                for (final (id, label) in [
+                  ('rolling-5h', '5 Hour limit'),
+                  ('weekly', 'Weekly limit'),
+                  ('monthly', 'Monthly limit'),
+                ])
+                  {
+                    'id': id,
+                    'label': label,
+                    'status': 'ok',
+                    'amount': {
+                      'unit': 'percent',
+                      'remainingFraction': fraction,
+                    },
+                  },
+              ],
+            },
+        ],
+      });
+
+  test('OpenCode Go identity warning does not mark valid quotas as failed', () {
+    final snapshot = openCodeGoUsage([1]);
+    final legacy = snapshot.toJson();
+    (legacy['accounts'] as List).single['issue'] = '用量無法可靠歸屬帳號，不能永久釘選。';
+
+    Map<String, Object?> account() =>
+        (controller.panelView()['accounts'] as List).single
+            as Map<String, Object?>;
+
+    for (final report in [snapshot, UsageSnapshot.fromJson(legacy)]) {
+      controller.snapshot = report;
+      final card = account();
+      expect(card['warning'], '帳號未辨識；可釘選來源用量，不綁定個別帳號。');
+      expect(card['needsAttention'], isTrue);
+      final limits = card['limits'] as List;
+      expect(limits, hasLength(3));
+      expect(
+        limits.map(
+          (limit) => (limit['value'], limit['status'], limit['warning']),
+        ),
+        everyElement(('100%', 'ok', null)),
+      );
+    }
+
+    controller.error = 'OMP 用量查詢失敗';
+    expect(
+      (account()['limits'] as List).map((limit) => limit['warning']),
+      everyElement('查詢異常 · 保留已知資料'),
+    );
+  });
+
+  testWidgets('OpenCode Go can be selected when adding a menu bar pin', (
+    tester,
+  ) async {
+    controller.snapshot = openCodeGoUsage([1]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomizePage(controller: controller, onClose: () {}),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('新增 pin'));
+    await tester.pumpAndSettle();
+    expect(find.text('OpenCode Go · 來源用量'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('OpenCode Go · 來源用量'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+  });
+
+  test('a saved OpenCode Go pin follows only a unique usage report', () async {
+    final directory = await Directory.systemTemp.createTemp('usage-pin-');
+    addTearDown(() => directory.delete(recursive: true));
+    controller.snapshot = openCodeGoUsage([.75]);
+    final target = controller.pinTargets(controller.orderedAccounts()).single;
+    await AppStorage(directory: directory).savePreferences(
+      Preferences(
+        pins: [
+          PinPreference(
+            id: 'go',
+            accountKey: target.key,
+            top: const PinLayer(
+              text: PinMetric(limitId: 'rolling-5h', mode: LayerMode.remaining),
+            ),
+          ),
+        ],
+      ),
+    );
+    controller.preferences = await AppStorage(
+      directory: directory,
+    ).loadPreferences();
+    final pin = controller.preferences.pins.single;
+    Object? displayedQuota() =>
+        (controller.pinView(pin)['layers'] as List).single['text'];
+    List cards() => controller.panelView()['accounts'] as List;
+
+    expect(displayedQuota(), '75%');
+    expect(cards().single['pinned'], isTrue);
+
+    for (final fractions in <List<double>>[
+      [.10, .90],
+      [],
+    ]) {
+      controller.snapshot = openCodeGoUsage(fractions);
+      expect(controller.pinTargets(controller.orderedAccounts()), isEmpty);
+      expect(displayedQuota(), '無資料');
+      expect(controller.pinView(pin)['tooltip'], contains('已保留來源 pin'));
+      expect(cards().any((card) => card['pinned'] == true), isFalse);
+    }
+
+    controller.snapshot = openCodeGoUsage([.55]);
+    expect(displayedQuota(), '55%');
+    expect(cards().single['pinned'], isTrue);
   });
 
   test('hidden meters reappear at reset deadline without refilling quota', () {

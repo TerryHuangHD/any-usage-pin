@@ -6,12 +6,17 @@ import 'package:flutter/services.dart';
 import 'core.dart';
 import 'native_bridge.dart';
 
+const _openCodeGo = 'opencode-go';
+const _openCodeGoSourcePin = 'source:$_openCodeGo';
+const _openCodeGoSourceLabel = 'OpenCode Go · 來源用量';
+
 const providerNames = <String, String>{
   'anthropic': 'Claude',
   'openai-codex': 'Codex',
   'google-antigravity': 'Antigravity',
   'xai-oauth': 'Grok',
   'cursor': 'Cursor',
+  _openCodeGo: 'OpenCode Go',
 };
 
 String providerName(String id) => providerNames[id] ?? id;
@@ -313,6 +318,47 @@ class UsageController extends ChangeNotifier {
     return null;
   }
 
+  UsageAccount? get _openCodeGoSource {
+    UsageAccount? source;
+    for (final account in snapshot?.accounts ?? const <UsageAccount>[]) {
+      if (account.provider != _openCodeGo ||
+          account.disabled ||
+          account.limits.isEmpty) {
+        continue;
+      }
+      if (source != null) return null;
+      source = account;
+    }
+    return source;
+  }
+
+  Iterable<MapEntry<String, UsageAccount>> pinTargets(
+    Iterable<UsageAccount> accounts,
+  ) sync* {
+    for (final account in accounts) {
+      if (account.identityKnown) yield MapEntry(account.key, account);
+    }
+    final source = _openCodeGoSource;
+    if (source != null) yield MapEntry(_openCodeGoSourcePin, source);
+  }
+
+  UsageAccount? findPinAccount(String key) =>
+      key == _openCodeGoSourcePin ? _openCodeGoSource : findAccount(key);
+
+  String pinTargetLabel(
+    String key,
+    UsageAccount? account, {
+    Preferences? settings,
+  }) {
+    if (key == _openCodeGoSourcePin) {
+      return account == null
+          ? '$_openCodeGoSourceLabel（目前不可用）'
+          : _openCodeGoSourceLabel;
+    }
+    if (account == null) return '原帳號目前不可用';
+    return '${providerName(account.provider)} · ${accountLabel(account, settings: settings)}';
+  }
+
   String accountLabel(UsageAccount account, {Preferences? settings}) {
     final prefs = settings ?? preferences;
     final alias = prefs.accountPreferences[account.key]?.alias.trim() ?? '';
@@ -368,15 +414,20 @@ class UsageController extends ChangeNotifier {
 
   Map<String, Object?> pinView(PinPreference pin, {Preferences? settings}) {
     final prefs = settings ?? preferences;
-    final account = findAccount(pin.accountKey);
-    final known = account ?? _lastKnownAccounts[pin.accountKey];
-    final title = known == null
+    final sourcePin = pin.accountKey == _openCodeGoSourcePin;
+    final account = findPinAccount(pin.accountKey);
+    final known =
+        account ?? (sourcePin ? null : _lastKnownAccounts[pin.accountKey]);
+    final title = sourcePin
+        ? _openCodeGoSourceLabel
+        : known == null
         ? '目前找不到帳號'
         : accountLabel(known, settings: prefs);
     final layers = <Map<String, Object?>>[];
     final tooltip = <String>[
       title,
-      if (known != null) providerName(known.provider),
+      if (sourcePin) '只顯示 OMP 目前回報的唯一一組 OpenCode Go 用量，不綁定個別帳號。',
+      if (!sourcePin && known != null) providerName(known.provider),
     ];
     UsageLimit? findLimit(PinMetric? metric) {
       if (metric == null) return null;
@@ -466,7 +517,13 @@ class UsageController extends ChangeNotifier {
         'fraction': fraction,
       });
     }
-    if (account == null) tooltip.add('目前清單找不到這個帳號，pin 未自動改綁。');
+    if (account == null) {
+      tooltip.add(
+        sourcePin
+            ? '沒有唯一一組可用的 OpenCode Go 用量，已保留來源 pin。'
+            : '目前清單找不到這個帳號，pin 未自動改綁。',
+      );
+    }
     if (known != null) {
       tooltip.add('來源更新：${ageText(known.fetchedAt, now)}');
       if (accountStale(known)) tooltip.add('舊資料 · 待來源更新');
@@ -478,7 +535,7 @@ class UsageController extends ChangeNotifier {
     if (error != null) tooltip.add('查詢失敗，保留上次已知資料。');
     return {
       'id': pin.id,
-      'provider': known?.provider ?? 'unknown',
+      'provider': sourcePin ? _openCodeGo : known?.provider ?? 'unknown',
       'title': title,
       'tooltip': tooltip.join('\n'),
       'showIcon': pin.showIcon,
@@ -492,6 +549,7 @@ class UsageController extends ChangeNotifier {
 
   Map<String, Object?> panelView() {
     final pinnedKeys = preferences.pins.map((pin) => pin.accountKey).toSet();
+    final openCodeGoSource = _openCodeGoSource;
     final refreshAt = nextRefresh;
     final String refreshStatus;
     if (loading) {
@@ -531,7 +589,11 @@ class UsageController extends ChangeNotifier {
           : 'OMP 未回報可查詢的帳號；不代表所有登入的 provider 都沒有配額。',
       'accounts': [
         for (final account in orderedAccounts())
-          _panelAccount(account, pinnedKeys),
+          _panelAccount(
+            account,
+            pinnedKeys,
+            sourcePinnable: identical(account, openCodeGoSource),
+          ),
       ],
     };
   }
@@ -598,8 +660,9 @@ class UsageController extends ChangeNotifier {
 
   Map<String, Object?> _panelAccount(
     UsageAccount account,
-    Set<String> pinnedKeys,
-  ) {
+    Set<String> pinnedKeys, {
+    required bool sourcePinnable,
+  }) {
     final hidden =
         preferences.accountPreferences[account.key]?.hiddenLimitIds.toSet() ??
         const <String>{};
@@ -607,7 +670,8 @@ class UsageController extends ChangeNotifier {
       ?_oauthReloginWarning(account),
       if (account.issue != null) account.issue!,
       if (account.disabled && account.issue == null) 'OMP 已停用此憑證；請到 OMP 處理登入。',
-      if (!account.identityKnown) '來源缺少可靠身份，不能建立持久 pin。',
+      if (!account.identityKnown)
+        sourcePinnable ? '帳號未辨識；可釘選來源用量，不綁定個別帳號。' : '來源缺少可靠帳號識別，無法釘選到選單列。',
     ];
     final supportsResetCredits =
         account.provider == 'openai-codex' || account.provider == 'anthropic';
@@ -661,7 +725,9 @@ class UsageController extends ChangeNotifier {
         'resetSeats': _resetSeatView(account),
       'age':
           '${accountStale(account) ? '舊資料 · ' : ''}${ageText(account.fetchedAt, now)}',
-      'pinned': pinnedKeys.contains(account.key),
+      'pinned':
+          pinnedKeys.contains(account.key) ||
+          sourcePinnable && pinnedKeys.contains(_openCodeGoSourcePin),
       'warning': warnings.isEmpty ? null : warnings.join('\n'),
       'needsAttention': needsAttention || account.limits.isEmpty,
       'emptyMessage': account.limits.isEmpty

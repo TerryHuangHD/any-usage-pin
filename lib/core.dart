@@ -242,7 +242,11 @@ class UsageAccount {
     resetCreditsFetchedAt: _storedDate(json['resetCreditsFetchedAt']),
     oauthReloginEstimatedAt: _storedDate(json['oauthReloginEstimatedAt']),
     oauthReminderFetchedAt: _storedDate(json['oauthReminderFetchedAt']),
-    issue: _optionalString(json, 'issue'),
+    // Older snapshots stored the identity warning as a quota issue.
+    issue: switch (_optionalString(json, 'issue')) {
+      '用量無法可靠歸屬帳號，不能永久釘選。' => null,
+      final issue => issue,
+    },
     fetchedAt: _storedDate(json['fetchedAt']),
     limits: _list(
       json,
@@ -365,16 +369,13 @@ class UsageSnapshot {
       }
       for (final entry in grouped.entries) {
         final identity = identities[entry.key]!;
-        final known = _identityKnown(identity);
         final limits = _uniqueLimits(entry.value);
         final ownsAccountMetadata =
             supportsResetCredits &&
             _reportMetadataBelongsTo(metadata, identity, grouped.length == 1);
         final ownsOAuthReminder =
             provider == 'anthropic' && ownsAccountMetadata;
-        final issue = !known
-            ? '用量無法可靠歸屬帳號，不能永久釘選。'
-            : incomplete
+        final issue = incomplete
             ? '部分用量資料格式無法辨識；缺值不代表零。'
             : limits.isEmpty
             ? '此帳號目前沒有可用用量資料。'

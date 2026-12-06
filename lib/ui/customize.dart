@@ -8,14 +8,12 @@ Future<PinPreference?> editPin(
   BuildContext context,
   UsageController controller, {
   PinPreference? pin,
-  UsageAccount? account,
   Preferences? settings,
 }) => showDialog<PinPreference>(
   context: context,
   builder: (_) => PinEditor(
     controller: controller,
     original: pin,
-    account: account,
     settings: settings ?? controller.preferences,
   ),
 );
@@ -26,12 +24,10 @@ class PinEditor extends StatefulWidget {
     required this.controller,
     required this.settings,
     this.original,
-    this.account,
   });
   final UsageController controller;
   final Preferences settings;
   final PinPreference? original;
-  final UsageAccount? account;
 
   @override
   State<PinEditor> createState() => _PinEditorState();
@@ -51,26 +47,23 @@ class _PinEditorState extends State<PinEditor> {
   @override
   void initState() {
     super.initState();
-    final first =
-        widget.account ??
-        widget.controller.findAccount(widget.original?.accountKey ?? '') ??
-        widget.controller
-            .orderedAccounts()
-            .where((a) => a.identityKnown)
-            .firstOrNull;
+    final controller = widget.controller;
+    final first = widget.original == null
+        ? controller
+              .pinTargets(controller.orderedAccounts(settings: widget.settings))
+              .firstOrNull
+        : null;
     _accountKey = widget.original?.accountKey ?? first?.key ?? '';
     _id = widget.original?.id ?? 'pin-${DateTime.now().microsecondsSinceEpoch}';
     _label = TextEditingController(text: widget.original?.label ?? '');
+    final limit = first?.value.limits.firstOrNull;
     _top =
         widget.original?.top ??
-        (widget.original == null && (first?.limits.isNotEmpty ?? false)
-            ? PinLayer(
-                text: PinMetric(
-                  limitId: first!.limits.first.id,
-                  mode: LayerMode.remaining,
-                ),
-              )
-            : null);
+        (limit == null
+            ? null
+            : PinLayer(
+                text: PinMetric(limitId: limit.id, mode: LayerMode.remaining),
+              ));
     _bottom = widget.original?.bottom;
     _labelWidth = widget.original?.labelWidth ?? 0;
     _showIcon = widget.original?.showIcon ?? true;
@@ -100,12 +93,12 @@ class _PinEditorState extends State<PinEditor> {
   }
 
   Widget _metric(
+    UsageAccount? account,
     String title,
     PinMetric? metric,
     ValueChanged<PinMetric?> change, {
     required bool bar,
   }) {
-    final account = widget.controller.findAccount(_accountKey);
     final limits = account?.limits ?? const <UsageLimit>[];
     final currentMissing =
         metric != null && !limits.any((limit) => limit.id == metric.limitId);
@@ -189,7 +182,12 @@ class _PinEditorState extends State<PinEditor> {
     );
   }
 
-  Widget _layer(String title, PinLayer? layer, ValueChanged<PinLayer?> change) {
+  Widget _layer(
+    UsageAccount? account,
+    String title,
+    PinLayer? layer,
+    ValueChanged<PinLayer?> change,
+  ) {
     void update(PinLayer next) => change(next.isEmpty ? null : next);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,6 +195,7 @@ class _PinEditorState extends State<PinEditor> {
         Text(title, style: Theme.of(context).textTheme.labelLarge),
         const SizedBox(height: 9),
         _metric(
+          account,
           '$title文字',
           layer?.text,
           (value) => update(PinLayer(text: value, bar: layer?.bar)),
@@ -204,6 +203,7 @@ class _PinEditorState extends State<PinEditor> {
         ),
         const SizedBox(height: 10),
         _metric(
+          account,
           '$title條狀',
           layer?.bar,
           (value) => update(PinLayer(text: layer?.text, bar: value)),
@@ -215,12 +215,14 @@ class _PinEditorState extends State<PinEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final accounts = widget.controller
-        .orderedAccounts(settings: widget.settings)
-        .where((a) => a.identityKnown)
-        .toList();
-    final exists = accounts.any((a) => a.key == _accountKey);
-    final view = widget.controller.pinView(_value, settings: widget.settings);
+    final controller = widget.controller;
+    final targets = Map.fromEntries(
+      controller.pinTargets(
+        controller.orderedAccounts(settings: widget.settings),
+      ),
+    );
+    final selected = targets[_accountKey];
+    final view = controller.pinView(_value, settings: widget.settings);
     return Dialog(
       child: SizedBox(
         width: 560,
@@ -229,7 +231,7 @@ class _PinEditorState extends State<PinEditor> {
           children: [
             PageHeader(
               title: widget.original == null ? '新增 pin' : '編輯 pin',
-              subtitle: '單一帳號 · 最多兩層',
+              subtitle: '帳號或來源 · 最多兩層',
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context),
@@ -238,8 +240,9 @@ class _PinEditorState extends State<PinEditor> {
                 const SizedBox(width: 6),
                 FilledButton(
                   onPressed: () {
-                    if (_accountKey.isEmpty) {
-                      setState(() => _error = '請選擇可可靠辨識的帳號。');
+                    if (selected == null &&
+                        _accountKey != widget.original?.accountKey) {
+                      setState(() => _error = '請選擇目前可用的釘選目標。');
                       return;
                     }
                     if (!_showIcon &&
@@ -261,7 +264,7 @@ class _PinEditorState extends State<PinEditor> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SectionHeading('訂閱帳號'),
+                    const SectionHeading('釘選目標'),
                     Surface(
                       child: DropdownButtonFormField<String>(
                         dropdownColor: Theme.of(context).colorScheme.surface,
@@ -269,26 +272,31 @@ class _PinEditorState extends State<PinEditor> {
                         initialValue: _accountKey.isEmpty ? null : _accountKey,
                         isExpanded: true,
                         itemHeight: null,
-                        decoration: const InputDecoration(labelText: '帳號'),
+                        decoration: const InputDecoration(labelText: '帳號或來源'),
                         items: [
-                          if (!exists && _accountKey.isNotEmpty)
+                          if (selected == null && _accountKey.isNotEmpty)
                             DropdownMenuItem(
                               value: _accountKey,
-                              child: const Text('原帳號目前不可用（保留綁定）'),
-                            ),
-                          for (final account in accounts)
-                            DropdownMenuItem(
-                              value: account.key,
+                              enabled: false,
                               child: Text(
-                                '${providerName(account.provider)} · ${widget.controller.accountLabel(account, settings: widget.settings)}',
+                                '${controller.pinTargetLabel(_accountKey, null)} · 保留綁定',
+                              ),
+                            ),
+                          for (final target in targets.entries)
+                            DropdownMenuItem(
+                              value: target.key,
+                              child: Text(
+                                controller.pinTargetLabel(
+                                  target.key,
+                                  target.value,
+                                  settings: widget.settings,
+                                ),
                               ),
                             ),
                         ],
                         onChanged: (key) => setState(() {
                           _accountKey = key!;
-                          final limits =
-                              widget.controller.findAccount(key)?.limits ??
-                              const <UsageLimit>[];
+                          final limits = targets[key]!.limits;
                           _top = limits.isEmpty
                               ? null
                               : PinLayer(
@@ -306,12 +314,17 @@ class _PinEditorState extends State<PinEditor> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _layer('上層', _top, (value) => _top = value),
+                          _layer(selected, '上層', _top, (value) => _top = value),
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 14),
                             child: Divider(height: 1),
                           ),
-                          _layer('下層', _bottom, (value) => _bottom = value),
+                          _layer(
+                            selected,
+                            '下層',
+                            _bottom,
+                            (value) => _bottom = value,
+                          ),
                           const SizedBox(height: 12),
                           ExpansionTile(
                             tilePadding: EdgeInsets.zero,
@@ -578,7 +591,7 @@ class _CustomizePageState extends State<CustomizePage> {
               SectionHeading(
                 '選單列 pins · ${_draft.pins.length}',
                 trailing: TextButton.icon(
-                  onPressed: accounts.any((a) => a.identityKnown)
+                  onPressed: controller.pinTargets(accounts).isNotEmpty
                       ? () => _edit()
                       : null,
                   icon: const Icon(Icons.add, size: 17),
@@ -599,7 +612,7 @@ class _CustomizePageState extends State<CustomizePage> {
                 },
                 itemBuilder: (context, index) {
                   final pin = _draft.pins[index];
-                  final account = controller.findAccount(pin.accountKey);
+                  final account = controller.findPinAccount(pin.accountKey);
                   return Padding(
                     key: ValueKey(pin.id),
                     padding: const EdgeInsets.only(bottom: 8),
@@ -623,9 +636,11 @@ class _CustomizePageState extends State<CustomizePage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  account == null
-                                      ? '原帳號目前不可用'
-                                      : '${providerName(account.provider)} · ${controller.accountLabel(account, settings: _draft)}',
+                                  controller.pinTargetLabel(
+                                    pin.accountKey,
+                                    account,
+                                    settings: _draft,
+                                  ),
                                   style: Theme.of(context).textTheme.labelLarge,
                                 ),
                                 const SizedBox(height: 7),
@@ -670,7 +685,7 @@ class _CustomizePageState extends State<CustomizePage> {
                   title: const Text('Pins 與排序說明'),
                   children: const [
                     Text(
-                      '每個 pin 只屬於一個帳號，最多兩層；不會自動合併或收起 pins。拖曳調整順序。macOS 可能隱藏放不下的項目，但此處永遠保留完整設定。',
+                      '每個 pin 只對應一個帳號或來源，最多兩層；不會自動合併或收起 pins。拖曳調整順序。macOS 可能隱藏放不下的項目，但此處永遠保留完整設定。',
                       style: TextStyle(fontSize: 11, height: 1.4),
                     ),
                   ],
