@@ -356,7 +356,9 @@ class UsageController extends ChangeNotifier {
           : _openCodeGoSourceLabel;
     }
     if (account == null) return '原帳號目前不可用';
-    return '${providerName(account.provider)} · ${accountLabel(account, settings: settings)}';
+    final provider = providerName(account.provider);
+    final label = accountLabel(account, settings: settings);
+    return label.isEmpty ? provider : '$provider · $label';
   }
 
   String accountLabel(UsageAccount account, {Preferences? settings}) {
@@ -367,8 +369,7 @@ class UsageController extends ChangeNotifier {
       return alias.isEmpty ? email : '$alias · $email';
     }
     if (alias.isNotEmpty) return alias;
-    if (account.accountId?.isNotEmpty ?? false) return account.accountId!;
-    return account.identityKnown ? '已登入帳號' : '無法辨識的帳號';
+    return account.accountId ?? '';
   }
 
   bool _observationStale(DateTime? fetchedAt) =>
@@ -418,16 +419,22 @@ class UsageController extends ChangeNotifier {
     final account = findPinAccount(pin.accountKey);
     final known =
         account ?? (sourcePin ? null : _lastKnownAccounts[pin.accountKey]);
+    final label = sourcePin || known == null
+        ? ''
+        : accountLabel(known, settings: prefs);
+    final providerLabel = sourcePin || known == null
+        ? null
+        : providerName(known.provider);
     final title = sourcePin
         ? _openCodeGoSourceLabel
-        : known == null
-        ? '目前找不到帳號'
-        : accountLabel(known, settings: prefs);
+        : label.isNotEmpty
+        ? label
+        : providerLabel ?? '目前找不到帳號';
     final layers = <Map<String, Object?>>[];
     final tooltip = <String>[
       title,
       if (sourcePin) '只顯示 OMP 目前回報的唯一一組 OpenCode Go 用量，不綁定個別帳號。',
-      if (!sourcePin && known != null) providerName(known.provider),
+      if (label.isNotEmpty) ?providerLabel,
     ];
     UsageLimit? findLimit(PinMetric? metric) {
       if (metric == null) return null;

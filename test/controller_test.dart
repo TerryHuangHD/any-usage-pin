@@ -239,6 +239,7 @@ void main() {
     for (final report in [snapshot, UsageSnapshot.fromJson(legacy)]) {
       controller.snapshot = report;
       final card = account();
+      expect(card['label'], isEmpty);
       expect(card['warning'], isNull);
       expect(card['needsAttention'], isFalse);
       final limits = card['limits'] as List;
@@ -278,6 +279,32 @@ void main() {
 
     expect(find.text('OpenCode Go · 來源用量'), findsOneWidget);
     expect(find.text('100%'), findsOneWidget);
+  });
+
+  testWidgets('account settings omit an unbound account label', (tester) async {
+    controller.snapshot = openCodeGoUsage([1]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomizePage(controller: controller, onClose: () {}),
+        ),
+      ),
+    );
+
+    final edit = find.byTooltip('帳號顯示設定');
+    await tester.scrollUntilVisible(
+      edit,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    expect(find.text('無法辨識的帳號'), findsNothing);
+
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(find.text('帳號與別名'), findsOneWidget);
+    expect(find.byType(SelectableText), findsNothing);
   });
 
   test('a saved OpenCode Go pin follows only a unique usage report', () async {

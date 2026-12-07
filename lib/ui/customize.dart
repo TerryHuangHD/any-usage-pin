@@ -836,6 +836,10 @@ class _CustomizePageState extends State<CustomizePage> {
                 },
                 itemBuilder: (context, index) {
                   final account = accounts[index];
+                  final label = controller.accountLabel(
+                    account,
+                    settings: _draft,
+                  );
                   return Padding(
                     key: ValueKey(account.key),
                     padding: const EdgeInsets.only(bottom: 8),
@@ -863,22 +867,13 @@ class _CustomizePageState extends State<CustomizePage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  controller.accountLabel(
-                                    account,
-                                    settings: _draft,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                                if (label.isNotEmpty)
+                                  Text(label, overflow: TextOverflow.ellipsis),
                                 Text(
                                   [
                                     providerName(account.provider),
                                     if (account.email != null &&
-                                        account.email !=
-                                            controller.accountLabel(
-                                              account,
-                                              settings: _draft,
-                                            ))
+                                        account.email != label)
                                       account.email!,
                                   ].join(' · '),
                                   style: Theme.of(context).textTheme.bodySmall,
@@ -982,22 +977,17 @@ class _AccountEditorState extends State<AccountEditor> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ProviderMark(widget.account.provider),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  SelectableText(widget.title),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
+                        if (widget.title.isNotEmpty) ...[
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ProviderMark(widget.account.provider),
+                              const SizedBox(width: 10),
+                              Expanded(child: SelectableText(widget.title)),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                        ],
                         TextField(
                           controller: _alias,
                           decoration: const InputDecoration(
