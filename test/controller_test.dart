@@ -227,7 +227,7 @@ void main() {
         ],
       });
 
-  test('OpenCode Go identity warning does not mark valid quotas as failed', () {
+  test('OpenCode Go source usage shows no identity warning', () {
     final snapshot = openCodeGoUsage([1]);
     final legacy = snapshot.toJson();
     (legacy['accounts'] as List).single['issue'] = '用量無法可靠歸屬帳號，不能永久釘選。';
@@ -239,8 +239,8 @@ void main() {
     for (final report in [snapshot, UsageSnapshot.fromJson(legacy)]) {
       controller.snapshot = report;
       final card = account();
-      expect(card['warning'], '帳號未辨識；可釘選來源用量，不綁定個別帳號。');
-      expect(card['needsAttention'], isTrue);
+      expect(card['warning'], isNull);
+      expect(card['needsAttention'], isFalse);
       final limits = card['limits'] as List;
       expect(limits, hasLength(3));
       expect(
@@ -308,6 +308,7 @@ void main() {
 
     expect(displayedQuota(), '75%');
     expect(cards().single['pinned'], isTrue);
+    expect(cards().single['warning'], isNull);
 
     for (final fractions in <List<double>>[
       [.10, .90],

@@ -670,8 +670,7 @@ class UsageController extends ChangeNotifier {
       ?_oauthReloginWarning(account),
       if (account.issue != null) account.issue!,
       if (account.disabled && account.issue == null) 'OMP 已停用此憑證；請到 OMP 處理登入。',
-      if (!account.identityKnown)
-        sourcePinnable ? '帳號未辨識；可釘選來源用量，不綁定個別帳號。' : '來源缺少可靠帳號識別，無法釘選到選單列。',
+      if (!account.identityKnown && !sourcePinnable) '來源缺少可靠帳號識別，無法釘選到選單列。',
     ];
     final supportsResetCredits =
         account.provider == 'openai-codex' || account.provider == 'anthropic';
