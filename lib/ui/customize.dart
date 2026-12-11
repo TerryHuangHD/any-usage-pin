@@ -620,16 +620,7 @@ class _CustomizePageState extends State<CustomizePage> {
                       padding: const EdgeInsets.all(10),
                       child: Row(
                         children: [
-                          ReorderableDragStartListener(
-                            index: index,
-                            child: const MouseRegion(
-                              cursor: SystemMouseCursors.grab,
-                              child: Padding(
-                                padding: EdgeInsets.all(6),
-                                child: Icon(Icons.drag_indicator, size: 18),
-                              ),
-                            ),
-                          ),
+                          _DragHandle(index: index),
                           const SizedBox(width: 5),
                           Expanded(
                             child: Column(
@@ -850,16 +841,7 @@ class _CustomizePageState extends State<CustomizePage> {
                       ),
                       child: Row(
                         children: [
-                          ReorderableDragStartListener(
-                            index: index,
-                            child: const MouseRegion(
-                              cursor: SystemMouseCursors.grab,
-                              child: Padding(
-                                padding: EdgeInsets.all(6),
-                                child: Icon(Icons.drag_indicator, size: 18),
-                              ),
-                            ),
-                          ),
+                          _DragHandle(index: index),
                           const SizedBox(width: 5),
                           ProviderMark(account.provider),
                           const SizedBox(width: 10),
@@ -925,11 +907,14 @@ class AccountEditor extends StatefulWidget {
 class _AccountEditorState extends State<AccountEditor> {
   late TextEditingController _alias;
   late Set<String> _hidden;
+  late List<UsageLimit> _limits;
+  var _reordered = false;
   @override
   void initState() {
     super.initState();
     _alias = TextEditingController(text: widget.current.alias);
     _hidden = widget.current.hiddenLimitIds.toSet();
+    _limits = widget.current.orderedLimits(widget.account.limits);
   }
 
   @override
@@ -960,6 +945,11 @@ class _AccountEditorState extends State<AccountEditor> {
                   AccountPreference(
                     alias: _alias.text.trim(),
                     hiddenLimitIds: _hidden.toList(),
+                    // An untouched list keeps the saved order, including
+                    // windows the source does not report right now.
+                    limitOrder: _reordered
+                        ? [for (final limit in _limits) limit.id]
+                        : widget.current.limitOrder,
                   ),
                 ),
                 child: const Text('完成'),
@@ -1003,27 +993,61 @@ class _AccountEditorState extends State<AccountEditor> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (widget.account.limits.isEmpty)
-                          const Text('目前沒有可設定的窗口。'),
-                        for (final limit in widget.account.limits)
-                          CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(widget.account.limitLabel(limit)),
-                            subtitle: limit.shared
-                                ? const Text('共用資源，不重複加總')
-                                : null,
-                            value: !_hidden.contains(limit.id),
-                            onChanged: (value) => setState(() {
-                              if (value!) {
-                                _hidden.remove(limit.id);
-                              } else {
-                                _hidden.add(limit.id);
-                              }
+                        if (_limits.isEmpty)
+                          const Text('目前沒有可設定的窗口。')
+                        else
+                          ReorderableListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            buildDefaultDragHandles: false,
+                            itemCount: _limits.length,
+                            proxyDecorator: (child, index, animation) =>
+                                Material(
+                                  color: Theme.of(context).colorScheme.surface,
+                                  elevation: 4,
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: child,
+                                ),
+                            onReorderItem: (oldIndex, newIndex) => setState(() {
+                              _limits.insert(
+                                newIndex,
+                                _limits.removeAt(oldIndex),
+                              );
+                              _reordered = true;
                             }),
+                            itemBuilder: (context, index) {
+                              final limit = _limits[index];
+                              return Row(
+                                key: ValueKey(limit.id),
+                                children: [
+                                  _DragHandle(index: index),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: CheckboxListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(
+                                        widget.account.limitLabel(limit),
+                                      ),
+                                      subtitle: limit.shared
+                                          ? const Text('共用資源，不重複加總')
+                                          : null,
+                                      value: !_hidden.contains(limit.id),
+                                      onChanged: (value) => setState(() {
+                                        if (value!) {
+                                          _hidden.remove(limit.id);
+                                        } else {
+                                          _hidden.add(limit.id);
+                                        }
+                                      }),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                         const SizedBox(height: 8),
                         Text(
-                          '只影響面板的一般配額列。錯誤、失效、缺少資料與已釘選窗口仍會顯示。',
+                          '拖曳調整面板中的窗口順序。隱藏只影響面板的一般配額列；錯誤、失效、缺少資料與已釘選窗口仍會顯示。',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -1034,6 +1058,23 @@ class _AccountEditorState extends State<AccountEditor> {
             ),
           ),
         ],
+      ),
+    ),
+  );
+}
+
+class _DragHandle extends StatelessWidget {
+  const _DragHandle({required this.index});
+  final int index;
+
+  @override
+  Widget build(BuildContext context) => ReorderableDragStartListener(
+    index: index,
+    child: const MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Padding(
+        padding: EdgeInsets.all(6),
+        child: Icon(Icons.drag_indicator, size: 18),
       ),
     ),
   );

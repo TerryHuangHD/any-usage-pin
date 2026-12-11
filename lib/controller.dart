@@ -422,26 +422,11 @@ class UsageController extends ChangeNotifier {
     return limit.status == 'ok' ? 'ok' : 'error';
   }
 
-  List<UsageAccount> orderedAccounts({Preferences? settings}) {
-    final prefs = settings ?? preferences;
-    final accounts = List<UsageAccount>.of(snapshot?.accounts ?? const []);
-    final order = {
-      for (var i = 0; i < prefs.accountOrder.length; i++)
-        prefs.accountOrder[i]: i,
-    };
-    final sourceOrder = {
-      for (var i = 0; i < accounts.length; i++) accounts[i].key: i,
-    };
-    accounts.sort((a, b) {
-      final aIndex = order[a.key];
-      final bIndex = order[b.key];
-      if (aIndex != null || bIndex != null) {
-        return (aIndex ?? 1 << 30).compareTo(bIndex ?? 1 << 30);
-      }
-      return sourceOrder[a.key]!.compareTo(sourceOrder[b.key]!);
-    });
-    return accounts;
-  }
+  List<UsageAccount> orderedAccounts({Preferences? settings}) => orderedBy(
+    snapshot?.accounts ?? const [],
+    (settings ?? preferences).accountOrder,
+    (account) => account.key,
+  );
 
   Map<String, Object?> pinView(PinPreference pin, {Preferences? settings}) {
     final prefs = settings ?? preferences;
@@ -692,9 +677,11 @@ class UsageController extends ChangeNotifier {
     Set<String> pinnedKeys, {
     required String? sourcePin,
   }) {
+    final accountPreference = preferences.accountPreferences[account.key];
     final hidden =
-        preferences.accountPreferences[account.key]?.hiddenLimitIds.toSet() ??
-        const <String>{};
+        accountPreference?.hiddenLimitIds.toSet() ?? const <String>{};
+    final orderedLimits =
+        accountPreference?.orderedLimits(account.limits) ?? account.limits;
     final warnings = [
       ?_oauthReloginWarning(account),
       if (account.issue != null) account.issue!,
@@ -706,7 +693,7 @@ class UsageController extends ChangeNotifier {
     final limits = <Map<String, Object?>>[];
     var needsAttention =
         warnings.isNotEmpty || accountStale(account) || error != null;
-    for (final limit in account.limits) {
+    for (final limit in orderedLimits) {
       final value = limit.valueText(
         LayerMode.remaining,
         now,

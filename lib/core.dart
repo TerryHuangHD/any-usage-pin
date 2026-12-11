@@ -637,19 +637,55 @@ class PinPreference {
   };
 }
 
+/// Sorts [items] by the position of each key in [order]; items whose key is
+/// not listed follow in their original order.
+List<T> orderedBy<T>(
+  List<T> items,
+  List<String> order,
+  String Function(T item) keyOf,
+) {
+  final positions = {for (var i = 0; i < order.length; i++) order[i]: i};
+  final ranks = [
+    for (final item in items) positions[keyOf(item)] ?? order.length,
+  ];
+  final indices = List.generate(items.length, (i) => i)
+    ..sort((a, b) {
+      final byRank = ranks[a].compareTo(ranks[b]);
+      return byRank != 0 ? byRank : a.compareTo(b);
+    });
+  return [for (final index in indices) items[index]];
+}
+
 class AccountPreference {
-  AccountPreference({this.alias = '', List<String> hiddenLimitIds = const []})
-    : hiddenLimitIds = List.unmodifiable(hiddenLimitIds);
+  AccountPreference({
+    this.alias = '',
+    List<String> hiddenLimitIds = const [],
+    List<String> limitOrder = const [],
+  }) : hiddenLimitIds = List.unmodifiable(hiddenLimitIds),
+       limitOrder = List.unmodifiable(limitOrder);
   final String alias;
   final List<String> hiddenLimitIds;
+
+  /// Window ids in panel order; empty keeps the source order.
+  final List<String> limitOrder;
+
+  /// [limits] in panel order; windows missing from [limitOrder] follow in
+  /// source order.
+  List<UsageLimit> orderedLimits(List<UsageLimit> limits) =>
+      orderedBy(limits, limitOrder, (limit) => limit.id);
+
   static AccountPreference fromJson(Map<String, dynamic> json) =>
       AccountPreference(
         alias: _optionalString(json, 'alias') ?? '',
         hiddenLimitIds: _strings(json, 'hiddenLimitIds'),
+        limitOrder: json['limitOrder'] == null
+            ? const []
+            : _strings(json, 'limitOrder'),
       );
   Map<String, dynamic> toJson() => {
     'alias': alias,
     'hiddenLimitIds': hiddenLimitIds.toList(),
+    'limitOrder': limitOrder.toList(),
   };
 }
 

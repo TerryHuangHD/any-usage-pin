@@ -1660,11 +1660,22 @@ void main() {
           'rawValues',
           'layout',
           'theme',
-          'accountPreferences',
           'accountOrder',
         ]) {
           expect(converted[field], legacy[field], reason: field);
         }
+        expect(converted['accountPreferences'], {
+          'account-one': {
+            'alias': 'Work',
+            'hiddenLimitIds': ['extra', 'retired-window'],
+            'limitOrder': [],
+          },
+          'account-two': {
+            'alias': 'Personal',
+            'hiddenLimitIds': ['daily'],
+            'limitOrder': [],
+          },
+        });
         final oldPins = legacy['pins'] as List;
         final newPins = converted['pins'] as List;
         for (var index = 0; index < oldPins.length; index++) {
@@ -1766,6 +1777,7 @@ void main() {
             accounts.first.key: AccountPreference(
               alias: 'Work account',
               hiddenLimitIds: ['extra'],
+              limitOrder: ['weekly', 'five-hour'],
             ),
           },
           accountOrder: [accounts.last.key, accounts.first.key],
@@ -1823,6 +1835,10 @@ void main() {
           restored.accountPreferences[accounts.first.key]!.hiddenLimitIds,
           ['extra'],
         );
+        expect(restored.accountPreferences[accounts.first.key]!.limitOrder, [
+          'weekly',
+          'five-hour',
+        ]);
         expect(
           restored.accountPreferences[accounts.first.key]!.alias,
           'Work account',

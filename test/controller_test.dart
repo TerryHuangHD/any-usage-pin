@@ -16,13 +16,18 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
-  Map<String, Object?> project(List<UsageLimit> limits) {
+  Map<String, Object?> project(
+    List<UsageLimit> limits, {
+    AccountPreference? preference,
+  }) {
     controller.preferences = Preferences(
       layout: PanelLayout.focus,
       accountPreferences: {
-        'member': AccountPreference(
-          hiddenLimitIds: limits.map((limit) => limit.id).toList(),
-        ),
+        'member':
+            preference ??
+            AccountPreference(
+              hiddenLimitIds: limits.map((limit) => limit.id).toList(),
+            ),
       },
     );
     controller.snapshot = UsageSnapshot(
@@ -307,6 +312,60 @@ void main() {
     expect(find.byType(SelectableText), findsNothing);
   });
 
+  testWidgets('account windows keep their saved order until dragged', (
+    tester,
+  ) async {
+    final account = UsageAccount(
+      key: 'member',
+      provider: 'anthropic',
+      displayName: 'Claude',
+      limits: const [
+        UsageLimit(id: 'session', label: 'Session'),
+        UsageLimit(id: 'weekly', label: 'Weekly'),
+        UsageLimit(id: 'opus', label: 'Opus'),
+      ],
+    );
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (value) {
+            context = value;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    Future<AccountPreference?> edit(Future<void> Function() change) async {
+      final result = showDialog<AccountPreference>(
+        context: context,
+        builder: (_) => AccountEditor(
+          account: account,
+          current: AccountPreference(limitOrder: ['weekly', 'retired']),
+          title: '',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await change();
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      return result;
+    }
+
+    final untouched = await edit(() async {});
+    expect(untouched!.limitOrder, ['weekly', 'retired']);
+
+    final dragged = await edit(() async {
+      final handles = find.byIcon(Icons.drag_indicator);
+      final drag = await tester.startGesture(tester.getCenter(handles.last));
+      await drag.moveTo(tester.getCenter(handles.first));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+    });
+    expect(dragged!.limitOrder, ['opus', 'weekly', 'session']);
+  });
+
   test('a saved OpenCode Go pin follows only a unique usage report', () async {
     final directory = await Directory.systemTemp.createTemp('usage-pin-');
     addTearDown(() => directory.delete(recursive: true));
@@ -485,6 +544,24 @@ void main() {
       expect(account['needsAttention'], isTrue);
     },
   );
+
+  test('panel windows follow the saved order, then the source order', () {
+    final account = project(
+      [
+        for (final id in ['session', 'extra', 'weekly', 'opus'])
+          UsageLimit(id: id, label: id),
+      ],
+      preference: AccountPreference(
+        limitOrder: ['weekly', 'retired', 'session'],
+      ),
+    );
+    expect((account['limits'] as List).map((limit) => limit['id']), [
+      'weekly',
+      'session',
+      'extra',
+      'opus',
+    ]);
+  });
 
   test('meter observation age overrides a fresh account observation', () {
     final account = project([
