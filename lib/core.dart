@@ -10,6 +10,10 @@ enum PanelLayout { cards, table, focus }
 
 enum ThemeChoice { system, light, dark }
 
+/// Account and pin key for the Antigravity usage that `agy usage --json`
+/// reports for the agy CLI's signed-in account without identifying it.
+const agySourceKey = 'source:agy';
+
 class UsageLimit {
   const UsageLimit({
     required this.id,
@@ -255,6 +259,68 @@ class UsageAccount {
     disabled: _bool(json, 'disabled', false),
     identityKnown: _bool(json, 'identityKnown', false),
   );
+
+  /// Normalizes `agy usage --json`, where each bucket is one window of a model
+  /// group's shared quota. The report names no account, so none is inferred.
+  static UsageAccount fromAgyJson(
+    Map<String, dynamic> payload, {
+    required DateTime observedAt,
+  }) {
+    final groups = _map(_map(payload['command'])?['data'])?['groups'];
+    if (groups is! List) {
+      throw const _SafeException('agy 用量資料格式不受支援，請確認 agy 版本。');
+    }
+    final limits = <UsageLimit>[];
+    var incomplete = false;
+    for (final rawGroup in groups) {
+      final group = _map(rawGroup) ?? const <String, dynamic>{};
+      final buckets = group['buckets'];
+      if (buckets is! List) {
+        incomplete = true;
+        continue;
+      }
+      for (final rawBucket in buckets) {
+        final bucket = _map(rawBucket) ?? const <String, dynamic>{};
+        final id = _text(bucket['id']);
+        if (id == null) {
+          incomplete = true;
+          continue;
+        }
+        final window = _text(bucket['window']);
+        final remaining = _finiteNumber(bucket['remaining_fraction']);
+        final reset = _text(bucket['reset_time']);
+        limits.add(
+          UsageLimit(
+            id: id,
+            label: _text(group['name']) ?? _text(bucket['name']) ?? id,
+            unit: 'percent',
+            status: 'ok',
+            windowId: window,
+            fetchedAt: observedAt,
+            resetsAt: reset == null ? null : DateTime.tryParse(reset)?.toUtc(),
+            // agy omits the reset time until a window starts; a partly used
+            // bucket without one keeps an unknown reset instead.
+            resetNotStarted: bucket['reset_time'] == null && remaining == 1,
+            duration: window == 'weekly'
+                ? const Duration(days: 7)
+                : window == null
+                ? null
+                : _ompDuration(window),
+            remainingFraction: remaining,
+          ),
+        );
+      }
+    }
+    return _agyAccount(
+      fetchedAt: observedAt,
+      limits: limits,
+      issue: incomplete
+          ? '部分用量資料格式無法辨識；缺值不代表零。'
+          : limits.isEmpty
+          ? '此帳號目前沒有可用用量資料。'
+          : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'key': key,
@@ -718,9 +784,11 @@ abstract class AgentAdapter {
 }
 
 class OmpAdapter implements AgentAdapter {
-  OmpAdapter({String? executable}) : _requestedExecutable = _text(executable);
-  final String? _requestedExecutable;
-  String? _executablePath;
+  OmpAdapter({String? executable, String? agyExecutable})
+    : _requestedExecutable = _text(executable),
+      _requestedAgyExecutable = _text(agyExecutable);
+  final String? _requestedExecutable, _requestedAgyExecutable;
+  String? _executablePath, _agyExecutablePath;
   Future<UsageSnapshot>? _inFlight;
   _CliJob? _active;
 
@@ -732,13 +800,8 @@ class OmpAdapter implements AgentAdapter {
   String get profile => _text(Platform.environment['OMP_PROFILE']) ?? 'default';
   String? get executablePath => _executablePath;
 
-  static Future<String?> discoverExecutable() async {
-    for (final directory in _executableDirectories()) {
-      final path = '$directory/omp';
-      if (await _isExecutable(path)) return path;
-    }
-    return null;
-  }
+  /// The agy CLI found by the latest query; Antigravity is skipped without it.
+  String? get agyExecutablePath => _agyExecutablePath;
 
   @override
   Future<UsageSnapshot> fetch() {
@@ -764,27 +827,11 @@ class OmpAdapter implements AgentAdapter {
   }
 
   Future<UsageSnapshot> _fetch(_CliJob job) async {
+    // agy runs beside OMP: its own failure marks only the Antigravity source,
+    // while a cancelled or failed OMP query also stops it.
+    final agyJob = job.child();
     try {
-      var executable = _requestedExecutable;
-      if (executable == null) {
-        executable = await discoverExecutable();
-      } else {
-        executable = _expandHome(executable);
-        if (!executable.contains('/')) {
-          String? resolved;
-          for (final directory in _executableDirectories()) {
-            final candidate = '$directory/$executable';
-            if (await _isExecutable(candidate)) {
-              resolved = candidate;
-              break;
-            }
-          }
-          executable = resolved;
-        } else {
-          executable = File(executable).absolute.path;
-          if (!await _isExecutable(executable)) executable = null;
-        }
-      }
+      final executable = await _resolveExecutable(_requestedExecutable, 'omp');
       job.check();
       if (executable == null) {
         throw const _SafeException('找不到可執行的 OMP，請在設定指定 CLI 路徑。');
@@ -795,16 +842,12 @@ class OmpAdapter implements AgentAdapter {
       final directory = Directory('${applicationDirectory.path}/cli');
       await _privateDirectory(directory);
       job.check();
-      final paths = <String>{
-        File(executable).absolute.parent.path,
-        ..._executableDirectories(),
-      };
-      final environment = {'PATH': paths.join(':')};
+      final antigravity = _antigravity(agyJob, directory.path);
       final output = await _runUsage(
         job,
+        'OMP',
         executable,
         directory.path,
-        environment,
         const ['usage', '--json'],
       );
       dynamic decoded;
@@ -819,17 +862,27 @@ class OmpAdapter implements AgentAdapter {
       if (_hasAnthropicAccounts(payload)) {
         anthropicUsageText = await _runUsage(
           job,
+          'OMP',
           executable,
           directory.path,
-          environment,
           const ['usage', '--provider', 'anthropic'],
         );
         oauthObservedAt = DateTime.now();
       }
-      return UsageSnapshot.fromOmpJson(
+      final snapshot = UsageSnapshot.fromOmpJson(
         payload,
         anthropicUsageText: anthropicUsageText,
         oauthObservedAt: oauthObservedAt,
+      );
+      final agy = await antigravity;
+      job.check();
+      if (agy == null) return snapshot;
+      return UsageSnapshot(
+        generatedAt: snapshot.generatedAt,
+        accounts: [...snapshot.accounts, agy],
+        coverageNote:
+            '${snapshot.coverageNote}Antigravity 另由 agy CLI 回報其登入帳號的用量，'
+            '不歸屬個別帳號。',
       );
     } on _SafeException {
       rethrow;
@@ -839,29 +892,72 @@ class OmpAdapter implements AgentAdapter {
       // SIGKILL also handles a CLI that ignores ordinary termination.
       job.process?.kill(ProcessSignal.sigkill);
       job.process = null;
+      agyJob.abort(const _SafeException('agy 查詢已停止。'));
+    }
+  }
+
+  /// Queries agy, reporting any failure on its account rather than throwing.
+  Future<UsageAccount?> _antigravity(_CliJob job, String directory) async {
+    final timer = Timer(const Duration(seconds: 30), () {
+      job.abort(const _SafeException('agy 用量查詢逾時，已停止查詢；下次更新會重試。'));
+    });
+    try {
+      final executable = await _resolveExecutable(
+        _requestedAgyExecutable,
+        'agy',
+      );
+      _agyExecutablePath = executable;
+      if (executable == null) return null;
+      // An abort must end the query even while a child keeps the pipes open.
+      final output = await Future.any([
+        _runUsage(job, 'agy', executable, directory, const ['usage', '--json']),
+        job.aborted.future.then<String>((error) => throw error),
+      ]);
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(output);
+      } on FormatException {
+        throw const _SafeException('agy 未回傳有效 JSON，請確認 agy 版本。');
+      }
+      return UsageAccount.fromAgyJson(
+        _map(decoded) ?? const {},
+        observedAt: DateTime.now(),
+      );
+    } on _SafeException catch (error) {
+      return _agyAccount(issue: error.message);
+    } catch (_) {
+      return _agyAccount(issue: '無法執行 agy 用量查詢，請檢查 agy 安裝及權限。');
+    } finally {
+      timer.cancel();
+      job.process?.kill(ProcessSignal.sigkill);
+      job.process = null;
     }
   }
 
   Future<String> _runUsage(
     _CliJob job,
+    String cli,
     String executable,
     String directory,
-    Map<String, String> environment,
     List<String> arguments,
   ) async {
     job.check();
+    final paths = <String>{
+      File(executable).absolute.parent.path,
+      ..._executableDirectories(),
+    };
     final process = await Process.start(
       executable,
       arguments,
       workingDirectory: directory,
-      environment: environment,
+      environment: {'PATH': paths.join(':')},
       includeParentEnvironment: true,
       runInShell: false,
     );
     job.process = process;
     job.check();
-    final stdout = _boundedText(process.stdout, 8 * 1024 * 1024, job);
-    final stderr = _boundedText(process.stderr, 256 * 1024, job);
+    final stdout = _boundedText(process.stdout, 8 * 1024 * 1024, job, cli);
+    final stderr = _boundedText(process.stderr, 256 * 1024, job, cli);
     // Drain both pipes; stderr is never surfaced or persisted.
     final exitCode = process.exitCode.then((code) {
       job.process = null;
@@ -870,7 +966,7 @@ class OmpAdapter implements AgentAdapter {
     final results = await Future.wait<Object>([stdout, stderr, exitCode]);
     job.check();
     if (results[2] != 0) {
-      throw const _SafeException('OMP 用量查詢失敗，請在 OMP 檢查登入與網路狀態。');
+      throw _SafeException('$cli 用量查詢失敗，請在 $cli 檢查登入與網路狀態。');
     }
     return results[0] as String;
   }
@@ -1048,19 +1144,27 @@ class _CliJob {
       throw error!;
     }
   }
+
+  /// A job stopped along with this one that can also fail on its own.
+  _CliJob child() {
+    final child = _CliJob();
+    unawaited(aborted.future.then(child.abort));
+    return child;
+  }
 }
 
 Future<String> _boundedText(
   Stream<List<int>> source,
   int maximum,
   _CliJob job,
+  String cli,
 ) async {
   var count = 0;
   Stream<List<int>> bounded() async* {
     await for (final chunk in source) {
       count += chunk.length;
       if (count > maximum) {
-        const error = _SafeException('OMP 回傳資料超過安全大小上限，已停止查詢。');
+        final error = _SafeException('$cli 回傳資料超過安全大小上限，已停止查詢。');
         job.abort(error);
         throw error;
       }
@@ -1092,6 +1196,20 @@ List<String> _executableDirectories() {
     '/usr/sbin',
     '/sbin',
   }.toList();
+}
+
+Future<String?> _resolveExecutable(String? requested, String name) async {
+  if (requested == null) {
+    for (final directory in _executableDirectories()) {
+      final path = '$directory/$name';
+      if (await _isExecutable(path)) return path;
+    }
+    return null;
+  }
+  final path = _expandHome(requested);
+  if (!path.contains('/')) return _resolveExecutable(null, path);
+  final absolute = File(path).absolute.path;
+  return await _isExecutable(absolute) ? absolute : null;
 }
 
 String _expandHome(String path) {
@@ -1355,6 +1473,19 @@ UsageAccount _makeAccount(
   limits: limits,
   disabled: disabled,
   identityKnown: _identityKnown(identity),
+);
+
+UsageAccount _agyAccount({
+  List<UsageLimit> limits = const [],
+  DateTime? fetchedAt,
+  String? issue,
+}) => UsageAccount(
+  key: agySourceKey,
+  provider: 'google-antigravity',
+  displayName: 'google-antigravity',
+  fetchedAt: fetchedAt,
+  limits: limits,
+  issue: issue,
 );
 
 List<UsageLimit> _uniqueLimits(List<UsageLimit> limits) {

@@ -40,18 +40,20 @@ AnyUsagePin 是以 Flutter 打造的 macOS 選單列 app，可追蹤程式開發
 2. 開啟 DMG，將 **AnyUsagePin.app** 拖進 **Applications（應用程式）**。
 3. 從 Applications 開啟 AnyUsagePin。它會出現在選單列，不會出現在 Dock。
 
-需要 **macOS 12.0 以上**，以及**已安裝並完成登入的 OMP**。使用下載的正式版不需要 Flutter 或 Xcode。通用版同時包含 Apple Silicon 與 Intel 執行檔；第一次開啟時，macOS 仍可能顯示一般的下載 app 確認提示。
+需要 **macOS 12.0 以上**，以及**已安裝並完成登入的 OMP**；Antigravity 配額另需**已安裝並登入的 agy CLI**。使用下載的正式版不需要 Flutter 或 Xcode。通用版同時包含 Apple Silicon 與 Intel 執行檔；第一次開啟時，macOS 仍可能顯示一般的下載 app 確認提示。
 
 ### 從原始碼建置
 
 - **macOS 12.0 以上。**
 - **Flutter 與 Dart 3.12.2 以上的相容 3.x 版本**，以及 Xcode、Flutter macOS 工具鏈。專案已使用 Flutter 3.44.9／Dart 3.12.2 建置。
 - **已安裝並登入 OMP**，且版本支援 `omp usage --json`。此 app 已搭配 OMP 18.5.0 驗證。
+- **選用：已登入 agy（Antigravity CLI）**，且版本支援 `agy usage --json`，用於 Antigravity 配額。此 app 已搭配 agy 1.5.28 驗證。
 
-先確認 OMP 能回報你的用量：
+先確認 OMP（以及用於 Antigravity 的 agy）能回報你的用量：
 
 ```sh
 omp usage --json
+agy usage --json
 ```
 
 不使用公司簽署憑證進行本機開發時，請先複製此 repository，再於專案根目錄執行：
@@ -74,7 +76,7 @@ macOS bundle identifier 為 `com.terryhuanghd.AnyUsagePin`，定義於 [AppInfo.
 
 ### 建立第一個 pin
 
-1. 開啟選單列 app，查看 OMP 回報的帳號。
+1. 開啟選單列 app，查看 OMP 與 agy 回報的帳號。
 2. 在面板下方開啟 **Options／選項**，選擇 **Settings／設定…**，再進入 **Customize／客製化顯示**，為帳號新增 pin。
 3. 分別選擇上／下行文字與進度條使用的計量視窗。
 4. 檢查預覽、完成編輯後，按 **Apply／套用** 儲存。
@@ -94,7 +96,7 @@ Anthropic 帳號若有 OMP 回報的 OAuth 重新登入提醒，會在對應帳�
 
 面板、設定、客製化與編輯器使用一致的中性色系與系統藍色控制項。macOS 26 以上使用原生 `NSGlassEffectView`，較舊版本使用 `NSVisualEffectView` 材質。設定視窗保留標準系統標題列及背景；玻璃內容不會取代原生視窗控制鈕。
 
-**從 Finder 啟動後找不到 OMP？** 請選擇頁尾 **Options／選項 → Settings／設定…**，在來源設定填入完整執行檔路徑。留白時會搜尋 PATH，以及常見的 Bun／Homebrew 安裝位置。顯示的 profile 來自啟動環境中的 `OMP_PROFILE`，預設為 `default`；它是唯讀資訊，不是帳號或工作區切換器。
+**從 Finder 啟動後找不到 OMP？** 請選擇頁尾 **Options／選項 → Settings／設定…**，在來源設定填入完整執行檔路徑。留白時會搜尋 PATH，以及常見的 Bun／Homebrew 安裝位置。顯示的 profile 來自啟動環境中的 `OMP_PROFILE`，預設為 `default`；它是唯讀資訊，不是帳號或工作區切換器。App 也會在相同位置（包含 `~/.local/bin`）尋找 `agy`，並在來源設定以 **agy 解析** 唯讀顯示結果；找不到時不顯示 Antigravity。
 
 請避免同時執行 Debug 與 Release，因為兩者共用本機設定。
 
@@ -110,7 +112,7 @@ App 會在啟動及每次開啟用量面板時查詢更新資訊，並合併重�
 
 ## 打造你的選單列
 
-每個 pin 對應**一個帳號**，最多有**兩個可獨立設定的顯示行**。每行有兩個可選通道：
+每個 pin 對應**一個帳號或用量來源**，最多有**兩個可獨立設定的顯示行**。每行有兩個可選通道：
 
 | 通道 | 顯示選項 | 計量視窗選擇 |
 | --- | --- | --- |
@@ -128,6 +130,8 @@ App 會在啟動及每次開啟用量面板時查詢更新資訊，並合併重�
 
 可以只顯示文字、只顯示進度條，或兩者一起顯示。將兩行都關閉，就成為僅顯示圖示的 pin。供應商圖示、共用色彩、可選標籤與標籤寬度可分別設定，也可拖曳 pin 調整順序。
 
+有些來源回報用量時不指明帳號：經 OMP 回報的 OpenCode Go，以及經 agy 回報、屬於 agy CLI 目前登入帳號的 Antigravity。它們可釘選為 **OpenCode Go · 來源用量** 或 **Antigravity · 來源用量**：這種 pin 跟隨來源而非固定帳號，來源暫時不可用時仍保留綁定。
+
 配額與資料品質狀態只放在 pin 的 tooltip 與用量面板，不再於選單列或客製化預覽額外插入 `!`、`?` 符號。配額耗盡時仍依設定顯示配額條與重置文字；未知比例保留不帶符號的空心條，與有效 0% 的淡色軌道區分。無法取得的計量文字保留原有佔位文字。Tooltip 會列出來源狀態（例如 `exhausted`）、各通道資料新鮮度及帳號／查詢異常，僅顯示圖示的 pin 也適用。
 
 在 **Customize／客製化顯示 → Panel appearance／面板外觀** 中，**Menu bar pin bar length／選單列 pin 條狀長度** 可透過滑桿調整為 **10 到 50 pt**，每次 1 pt，預設 **25 pt**。這是所有配額／倒數條共用的設定，包含未知資料的空心進度條。預覽會立即反映草稿；按 **Apply／套用** 後才更新選單列。
@@ -144,6 +148,8 @@ App 會在啟動及每次開啟用量面板時查詢更新資訊，並合併重�
 
 它隨既有的 30 秒時鐘更新。若 OMP 省略重置時間或回傳 `null`，但提供正數視窗長度，代表視窗尚未開始：pin 倒數會顯示完整視窗長度，例如五小時視窗顯示 **5:00**（面板／tooltip 顯示 **5時0分**），並顯示滿格倒數條。在 OMP 回報實際重置時間之前不會自行倒數。面板與 pin 的 tooltip 會標示 **尚未開始計時**；這不代表剩餘配額補滿。缺少或非正數的視窗長度、格式錯誤的重置時間，仍會顯示不帶符號的空心條，而非捏造倒數。Tooltip 會分別列出各通道的視窗、缺資料／過舊狀態與來源資料時間。
 
+agy 同樣會省略尚未開始之視窗的重置時間，但只有**滿額**且沒有重置時間的 agy 計量才視為尚未開始，視窗長度取自 `5h` 或 `weekly`；已用過卻缺少重置時間的計量維持 **無重置時間**。
+
 OpenAI Codex 與 Claude 的帳號面板也會顯示 **Reset seats／重置席次**（OMP 回報的可用已儲存重置次數）及 **Soonest expires／最早到期**（可用 credits 中最早的有效到期時間）。到期時間使用 Mac 的本機時區；已兌換及在來源觀測時已到期的 credits 不會計入，來源未提供可選的 credit 狀態時仍可接受。來源回報零席次時，資料值是 **0** 且沒有到期時間（`—`）；缺少或格式錯誤的席次數維持 **無資料**，不會變成零。重置 credits 依帳號隔離，保留自己的觀測時間並隨快取／合併保留；此 app 僅讀取，不會兌換 credits。
 
 App 不設定固定的 pin 數量上限。macOS 會決定合併後的選單列項目是否放得下；空間不足時，過寬的項目可能被隱藏。App 不會自動丟棄、折疊、替換或重排 pin。所有已設定的 pin 仍可在客製化中管理。
@@ -155,16 +161,18 @@ App 不設定固定的 pin 數量上限。macOS 會決定合併後的選單列�
 | Agent | 狀態 | 資料來源與邊界 |
 | --- | --- | --- |
 | **OMP** | 已可使用 | `omp usage --json`；支援多供應商與多帳號，但僅限 OMP 能提供的用量報表 |
+| **agy（Antigravity CLI）** | 隨 OMP 一併可用 | `agy usage --json`；找到 `agy` 時於每次 OMP 查詢一併執行。涵蓋 agy CLI 目前登入的帳號，但不含帳號身分，因此以 Antigravity 來源顯示與釘選 |
 | **OpenCode** | 規劃整合 | V2 無 token 帳號清單，加上支援的逐帳號配額橋接；此 app 尚未實作 |
 | **Pi** | 規劃研究／整合 | 提供明確帳號清單與逐帳號配額契約的 extension bridge；此 app 尚未實作 |
 
-已搭配此 app 驗證的 OMP 供應商報表包含 **Claude（Anthropic）、OpenAI／Codex、Google Antigravity、Grok 與 Cursor**。App 不透過供應商的桌面 app 發現或認證這些帳號；資料來源是 agent 的用量報表。可用性取決於 OMP 版本、已授權帳號與安裝的用量 adapter，而不是供應商桌面 app 的當下登入狀態。這不保證每種訂閱方案或已授權帳號都能被發現。
+已搭配此 app 驗證的 OMP 供應商報表包含 **Claude（Anthropic）、OpenAI／Codex、Grok、Cursor 與 OpenCode Go**。較早的 OMP 版本也曾回報 Google Antigravity，但目前的 OMP 已不再提供，因此 Antigravity 配額改由 agy 取得。App 不透過供應商的桌面 app 發現或認證這些帳號；資料來源是 agent 的用量報表。可用性取決於 OMP 版本、已授權帳號與安裝的用量 adapter，而不是供應商桌面 app 的當下登入狀態。這不保證每種訂閱方案或已授權帳號都能被發現。
 
-**Agent 的本機 token 統計不等於訂閱配額。** App 顯示的是供應商經由 agent 回報的限制，不會從本機 token 消耗推算剩餘額度。Anthropic 直接訂閱與 Antigravity 內的 Claude 共用池是不同來源；Antigravity 的 Gemini 4 Argon 每週額度同樣獨立於一般 Gemini 額度，會單獨列出。API key 支出也不能與訂閱配額混為一談。
+**Agent 的本機 token 統計不等於訂閱配額。** App 顯示的是供應商經由 agent 回報的限制，不會從本機 token 消耗推算剩餘額度。Anthropic 直接訂閱與 Antigravity 內的 Claude 與 GPT 模型共用池是不同來源；agy 回報的每個 Antigravity 模型群組都有各自的每週與五小時列。API key 支出也不能與訂閱配額混為一談。
 
 ### 更新頻率與資料品質
 
-- 按設定的 1–10 分鐘間隔查詢 OMP，預設五分鐘。間隔從前一次查詢結束時計算，即使用量面板與設定視窗都已關閉，仍會背景查詢。同一時間只執行一個查詢。
+- 按設定的 1–10 分鐘間隔查詢 OMP 並一併查詢 agy，預設五分鐘。間隔從前一次查詢結束時計算，即使用量面板與設定視窗都已關閉，仍會背景查詢。同一時間只執行一個查詢。
+- agy 有自己的 30 秒時限。agy 失敗、逾時或報表無法辨識時，只會顯示在 Antigravity 卡片與其 pin；OMP 帳號照常更新。
 - 手動更新是一般查詢，不會使 OMP 快取失效，也不會強制要求供應商重新回報。
 - 保留每個計量的原始觀測時間。同一計量的重複觀測只會以較新資料取代較舊資料；不會加總獨立視窗或共用配額池。
 - 保留百分比、USD、credits、requests 等單位，不會捏造單一總百分比。
@@ -176,7 +184,7 @@ App 不設定固定的 pin 數量上限。macOS 會決定合併後的選單列�
 
 ## 未來規劃
 
-以下是方向，不是發布日期承諾。**目前只有 OMP 可用。** 新 adapter 必須先提供真實、可歸屬各帳號的配額，才會成為可用來源。
+以下是方向，不是發布日期承諾。**目前只有 OMP（加上用於 Antigravity 的 agy）可用。** 新 adapter 必須先提供真實、可歸屬各帳號的配額，才會成為可用來源。
 
 ### 下一步：更多 agent，同樣以帳號為核心
 
@@ -225,7 +233,7 @@ App 不設定固定的 pin 數量上限。macOS 會決定合併後的選單列�
 | 整個流程完全不會連網嗎？ | **不是。** CLI 可能連線至供應商；app 的更新檢查／下載透過 HTTPS 連線至 GitHub。 |
 | App 會上傳帳號身分或配額快照嗎？ | **不會。** 這些資料保留在本機，不會包含在 app 更新請求中。 |
 
-配額查詢使用 `omp usage --json`；Anthropic 重新登入提醒另外使用 `omp usage --provider anthropic`。這些都是固定 CLI 引數，不是插入使用者輸入後交給 shell 執行的字串。App 讀取報表並保留正規化的帳號／配額資料，不會向使用者顯示或持久儲存供應商 stderr。
+配額查詢使用 `omp usage --json`，找到 agy CLI 時另外使用 `agy usage --json`；Anthropic 重新登入提醒另外使用 `omp usage --provider anthropic`。這些都是固定 CLI 引數，不是插入使用者輸入後交給 shell 執行的字串。App 讀取報表並保留正規化的帳號／配額資料，不會向使用者顯示或持久儲存供應商 stderr。
 
 **CLI 仍負責自己的認證與網路行為。** 它可能使用自己的 OAuth token／API key、刷新 OAuth、呼叫供應商 API，或更新快取／歷史／憑證狀態。執行 CLI **不代表保證零網路請求或零副作用**。此 macOS app 未受 sandbox 限制，子行程也會繼承啟動環境；請使用你信任的已安裝 agent CLI。
 

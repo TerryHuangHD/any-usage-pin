@@ -321,6 +321,11 @@ class _SettingsPageState extends State<SettingsPage> {
                                 'Profile · 只讀',
                                 controller.profile,
                               ),
+                              _metadata(
+                                context,
+                                'agy 解析',
+                                controller.agyExecutablePath ?? '尚未找到',
+                              ),
                             ],
                           ),
                         ),

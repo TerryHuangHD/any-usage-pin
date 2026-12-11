@@ -40,18 +40,20 @@ An account authorized in **OMP** can appear here without being signed into the p
 2. Open the DMG and drag **AnyUsagePin.app** to **Applications**.
 3. Open AnyUsagePin from Applications. It runs in the menu bar, not the Dock.
 
-The app requires **macOS 12.0 or later** and **OMP installed and authenticated**; Flutter and Xcode are not needed to run a downloaded release. The universal app contains Apple Silicon and Intel binaries. macOS may still show its normal first-launch confirmation for a downloaded app.
+The app requires **macOS 12.0 or later** and **OMP installed and authenticated**; Antigravity quota additionally needs the **agy CLI installed and signed in**. Flutter and Xcode are not needed to run a downloaded release. The universal app contains Apple Silicon and Intel binaries. macOS may still show its normal first-launch confirmation for a downloaded app.
 
 ### Build from source
 
 - **macOS 12.0 or later.**
 - **Flutter with Dart 3.12.2 or later within the supported 3.x range**, plus Xcode and the Flutter macOS toolchain. The project has been built with Flutter 3.44.9 / Dart 3.12.2.
 - **OMP installed and already authenticated**, with support for `omp usage --json`. OMP 18.5.0 has been exercised with this app.
+- **Optional: agy (the Antigravity CLI) signed in**, with support for `agy usage --json`, for Antigravity quota. agy 1.5.28 has been exercised with this app.
 
-First, confirm that OMP can report your usage:
+First, confirm that OMP—and agy, for Antigravity—can report your usage:
 
 ```sh
 omp usage --json
+agy usage --json
 ```
 
 For a local development build without company signing credentials, clone this repository and run these commands from its root:
@@ -74,7 +76,7 @@ The macOS bundle identifier is `com.terryhuanghd.AnyUsagePin`, defined in [AppIn
 
 ### Your first pins
 
-1. Open the menu bar app and review the accounts reported by OMP.
+1. Open the menu bar app and review the accounts reported by OMP and agy.
 2. Open the panel's bottom **Options / 選項** menu and choose **Settings / 設定…**, then open **Customize / 客製化顯示** and add a pin for an account.
 3. Choose the upper/lower row's text and bar windows independently.
 4. Review the preview, finish editing, then click **Apply / 套用** to save.
@@ -94,7 +96,7 @@ The settings window puts **General / 一般設定** first, followed by **Data so
 
 The panel, settings, customization, and editors share a neutral palette with system-blue controls. Content uses native `NSGlassEffectView` on macOS 26 and later, with `NSVisualEffectView` material on earlier releases. The settings window retains a standard system title bar and system window background; its glass content does not replace the native window controls.
 
-**OMP not found when launched from Finder?** Choose **Options / 選項 → Settings / 設定…** in the footer and set the full executable path under source settings. Leaving the path empty searches PATH and common Bun/Homebrew install locations. The displayed profile comes from the launch environment's `OMP_PROFILE`, defaulting to `default`; it is read-only, not an account or workspace switcher.
+**OMP not found when launched from Finder?** Choose **Options / 選項 → Settings / 設定…** in the footer and set the full executable path under source settings. Leaving the path empty searches PATH and common Bun/Homebrew install locations. The displayed profile comes from the launch environment's `OMP_PROFILE`, defaulting to `default`; it is read-only, not an account or workspace switcher. The app looks for `agy` in the same places (including `~/.local/bin`) and shows the result read-only as **agy 解析**; without it, Antigravity is left out.
 
 Avoid running Debug and Release together: they use the same local settings.
 
@@ -110,7 +112,7 @@ The fixed feed is [`appcast.xml` on GitHub Pages](https://terryhuanghd.github.io
 
 ## Make the menu bar yours
 
-Each pin belongs to **one account** and has up to **two independently configured rows**. Each row has two optional channels:
+Each pin belongs to **one account or usage source** and has up to **two independently configured rows**. Each row has two optional channels:
 
 | Channel | Display options | Window selection |
 | --- | --- | --- |
@@ -128,6 +130,8 @@ Examples of configurations—not live usage values:
 
 Use text only, bars only, or both. Turn both rows off for an icon-only pin. Set the provider icon, shared color, optional label, and label width separately, then drag pins into the order you want.
 
+Some sources report usage without naming an account: OpenCode Go through OMP, and Antigravity through agy, which reports whichever account the agy CLI has signed in. Pin them as **OpenCode Go · 來源用量** or **Antigravity · 來源用量**: such a pin follows the source instead of a fixed account and keeps its binding while the source is unavailable.
+
 Quota and data-quality statuses appear only in pin tooltips and the usage panel, not as extra `!` or `?` glyphs in the menu bar or customization previews. An exhausted window keeps its configured quota bar and reset text. Unknown bar values retain an unmarked outline, distinct from a valid zero's dim track; unavailable metric text retains its existing placeholder. Tooltips include the source status (such as `exhausted`), per-channel freshness, and account/query problems, including for icon-only pins.
 
 Under **Customize / 客製化顯示 → Panel appearance / 面板外觀**, adjust **Menu bar pin bar length / 選單列 pin 條狀長度** with a slider from **10 to 50 pt**, in 1 pt steps, defaulting to **25 pt**. This shared setting updates all quota/countdown bars, including unknown outlined bars. Previews reflect the draft immediately; the menu bar updates after **Apply**.
@@ -144,6 +148,8 @@ remaining-time ratio = time until reset / source-reported window duration
 
 It updates on the existing 30-second clock. When OMP omits the reset time (or returns `null`) and supplies a positive window duration, the window has not started: the pin countdown shows the full duration (for example, **5:00** for a five-hour window; **5時0分** in the panel/tooltip) and a full bar, without ticking down until OMP reports an actual reset time. The panel and pin tooltips identify this as **尚未開始計時**. This does not refill the remaining quota. Missing/nonpositive window durations or malformed reset times still produce an unmarked outlined bar, not a fabricated countdown. Tooltips identify each channel's window, missing/stale data, and source age independently.
 
+agy likewise omits the reset time of an unstarted window, but only a **full** agy bucket without one counts as not started, with its `5h` or `weekly` window as the duration; a partly used bucket without a reset time keeps **無重置時間**.
+
 OpenAI Codex and Claude account panels also show **Reset seats** (OMP's reported available saved-reset count) and **Soonest expires** (the earliest valid expiry among available credits). Expiry times use the Mac's local time. Redeemed credits and credits already expired at the source observation are excluded; optional missing credit statuses are accepted. A reported zero displays **0** with no expiry (`—`), while missing or malformed counts stay **無資料**, not zero. Reset credits remain isolated by account, retain their own observation time through caching/merging, and are read-only here—the app does not redeem them.
 
 There is no fixed product-level pin limit. macOS decides whether the combined menu bar item fits; a wide group may be hidden when menu bar space is insufficient. The app does not drop, collapse, replace, or reorder pins automatically. All configured pins remain manageable in Customize.
@@ -155,16 +161,18 @@ Official provider logos identify subscriptions. Automatic colors follow the menu
 | Agent | Status | Data source and boundaries |
 | --- | --- | --- |
 | **OMP** | Available | `omp usage --json`; multiple providers and accounts, limited to the usage reports OMP exposes |
+| **agy (Antigravity CLI)** | Available with OMP | `agy usage --json`, run beside each OMP query when `agy` is found; covers the agy CLI's signed-in account without an identity, so it appears and pins as an Antigravity source |
 | **OpenCode** | Planned integration | V2 token-free account inventory plus a supported per-account quota bridge; not implemented in this app |
 | **Pi** | Planned research/integration | An extension bridge with explicit account inventory and structured quota; not implemented in this app |
 
-OMP provider reports exercised with the app include **Claude (Anthropic), OpenAI / Codex, Google Antigravity, Grok, and Cursor**. Provider desktop apps are not used to discover or authenticate these accounts: the source is the agent's usage report. Availability depends on your OMP version, authenticated accounts, and installed usage adapters—not the provider desktop app's current login. This does not guarantee that every subscription plan or authorized account is discoverable.
+OMP provider reports exercised with the app include **Claude (Anthropic), OpenAI / Codex, Grok, Cursor, and OpenCode Go**. Earlier OMP versions also reported Google Antigravity; current OMP no longer does, so Antigravity quota comes from agy. Provider desktop apps are not used to discover or authenticate these accounts: the source is the agent's usage report. Availability depends on your OMP version, authenticated accounts, and installed usage adapters—not the provider desktop app's current login. This does not guarantee that every subscription plan or authorized account is discoverable.
 
-**An agent's local token statistics are not subscription quota.** The app displays provider limits reported through the agent rather than deriving remaining allowances from local token spend. Anthropic-direct subscriptions and Claude pools inside Antigravity are distinct sources; Antigravity's weekly Gemini 4 Argon quota is likewise a separate pool from its regular Gemini quota and has its own row. API-key spend and subscription limits must not be conflated either.
+**An agent's local token statistics are not subscription quota.** The app displays provider limits reported through the agent rather than deriving remaining allowances from local token spend. Anthropic-direct subscriptions and Antigravity's Claude and GPT model pool are distinct sources; each Antigravity model group reported by agy keeps its own weekly and five-hour rows. API-key spend and subscription limits must not be conflated either.
 
 ### Refresh and data quality
 
-- Polls OMP at the configured 1–10 minute interval (five minutes by default), measured from the end of the previous query, including while the usage panel and settings window are closed. Only one query runs at a time.
+- Polls OMP—and agy beside it—at the configured 1–10 minute interval (five minutes by default), measured from the end of the previous query, including while the usage panel and settings window are closed. Only one query runs at a time.
+- agy has its own 30-second limit. An agy failure, timeout, or unrecognized report appears only on the Antigravity card and its pins; OMP accounts still update.
 - Manual refresh performs a normal query; it does not invalidate OMP's cache or force provider requests.
 - Retains each meter's original observation time. Duplicate observations replace only older copies of the same meter; independent windows and shared pools are not added together.
 - Preserves units such as percent, USD, credits, and requests instead of synthesizing a total percentage.
@@ -176,7 +184,7 @@ Full account emails remain visible alongside aliases. Normal quota rows can be h
 
 ## Roadmap
 
-These are directions, not release-date promises. **Only OMP is available today.** New adapters must expose real account-scoped data before appearing as usable sources.
+These are directions, not release-date promises. **Only OMP, with agy for Antigravity, is available today.** New adapters must expose real account-scoped data before appearing as usable sources.
 
 ### Next: more agents, the same account-first experience
 
@@ -225,7 +233,7 @@ Interfaces vary by agent version and extension. Research references:
 | Is the complete workflow network-free? | **No.** The CLI may contact providers; the app's update checks/downloads use GitHub over HTTPS. |
 | Does the app upload account identities or quota snapshots? | **No.** They stay in local storage and are not included in app-update requests. |
 
-Quota queries run `omp usage --json`; Anthropic re-login reminders additionally use `omp usage --provider anthropic`. These are fixed CLI arguments, not interpolated shell commands. The app reads the reports, retains normalized account/quota data, and never surfaces or persists provider stderr.
+Quota queries run `omp usage --json` and, when the agy CLI is found, `agy usage --json`; Anthropic re-login reminders additionally use `omp usage --provider anthropic`. These are fixed CLI arguments, not interpolated shell commands. The app reads the reports, retains normalized account/quota data, and never surfaces or persists provider stderr.
 
 **The CLI still owns authentication and network behavior.** It may use its own OAuth tokens/API keys, refresh OAuth, contact provider APIs, or update its cache/history/credential state. Invoking it is **not a guarantee of zero network calls or zero side effects**. The macOS app is not sandboxed, and the child process inherits its launch environment; use an installed agent CLI you trust.
 

@@ -95,8 +95,12 @@ Future<void> _waitUntil(bool Function() condition) async {
   }
 }
 
-Future<File> _fixtureExecutable(Directory directory, String body) async {
-  final file = File('${directory.path}/fixture-omp');
+Future<File> _fixtureExecutable(
+  Directory directory,
+  String body, {
+  String name = 'fixture-omp',
+}) async {
+  final file = File('${directory.path}/$name');
   await file.writeAsString('#!/bin/sh\n$body\n');
   final permission = await Process.run('/bin/chmod', ['700', file.path]);
   if (permission.exitCode != 0) {
@@ -104,6 +108,27 @@ Future<File> _fixtureExecutable(Directory directory, String body) async {
   }
   return file;
 }
+
+Map<String, dynamic> _agyUsage(List<Map<String, dynamic>> groups) => {
+  'status': 'SUCCESS',
+  'command': {
+    'name': 'usage',
+    'data': {'groups': groups},
+  },
+};
+
+Map<String, dynamic> _agyBucket(
+  String id,
+  String window,
+  double? remaining, [
+  DateTime? resetsAt,
+]) => {
+  'id': id,
+  'name': '$window limit',
+  'window': window,
+  'remaining_fraction': ?remaining,
+  'reset_time': ?resetsAt?.toIso8601String(),
+};
 
 void main() {
   group('OMP account identity and resource semantics', () {
@@ -1148,6 +1173,12 @@ void main() {
       await directory.delete(recursive: true);
     });
 
+    // Without an agy fixture these OMP failures would start the host's agy.
+    OmpAdapter ompOnly(File executable) => OmpAdapter(
+      executable: executable.path,
+      agyExecutable: '${directory.path}/missing-agy',
+    );
+
     test(
       'cancellation kills the actual child rather than leaving a stuck fetch',
       () async {
@@ -1155,7 +1186,7 @@ void main() {
           directory,
           'printf "%s" "\$\$" > "\$0.pid"\nexec /bin/sleep 120',
         );
-        final adapter = OmpAdapter(executable: executable.path);
+        final adapter = ompOnly(executable);
         final operation = adapter.fetch();
         final completion = expectLater(
           operation,
@@ -1187,7 +1218,7 @@ void main() {
           directory,
           'printf "$secret" >&2\nexit 1',
         );
-        final adapter = OmpAdapter(executable: executable.path);
+        final adapter = ompOnly(executable);
         try {
           await expectLater(
             adapter.fetch(),
@@ -1220,7 +1251,7 @@ void main() {
           'if [ "\$2" = "--json" ]; then exec /bin/cat "${payload.path}"; fi\n'
           'printf "%s" "\$\$" > "\$0.pid"\nexec /bin/sleep 120',
         );
-        final adapter = OmpAdapter(executable: executable.path);
+        final adapter = ompOnly(executable);
         final completion = expectLater(
           adapter.fetch(),
           throwsA(
@@ -1250,7 +1281,7 @@ void main() {
           directory,
           'exec /usr/bin/yes OVERFLOW_TEST',
         );
-        final adapter = OmpAdapter(executable: executable.path);
+        final adapter = ompOnly(executable);
         try {
           await expectLater(
             adapter.fetch(),
@@ -1258,6 +1289,252 @@ void main() {
               predicate<Object>((error) => error.toString().contains('安全大小上限')),
             ),
           ).timeout(const Duration(seconds: 5));
+        } finally {
+          adapter.cancel();
+        }
+      },
+      skip: !(Platform.isMacOS || Platform.isLinux),
+    );
+  });
+
+  group('agy Antigravity source', () {
+    late Directory directory;
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('usage-agy-test-');
+    });
+    tearDown(() async {
+      await directory.delete(recursive: true);
+    });
+
+    Future<File> ompUsage() async {
+      final usage = File('${directory.path}/usage.json');
+      await usage.writeAsString(
+        jsonEncode({
+          'generatedAt': _observed.millisecondsSinceEpoch,
+          'reports': [_report(provider: 'openai-codex')],
+        }),
+      );
+      return _fixtureExecutable(directory, 'exec /bin/cat "${usage.path}"');
+    }
+
+    test('model pools keep their window, quota and reset through caching', () {
+      final account = UsageAccount.fromAgyJson(
+        _agyUsage([
+          {
+            'name': 'Gemini Models',
+            'buckets': [
+              _agyBucket(
+                'gemini-weekly',
+                'weekly',
+                .71,
+                _observed.add(const Duration(days: 3, hours: 4)),
+              ),
+              _agyBucket(
+                'gemini-5h',
+                '5h',
+                .25,
+                _observed.add(const Duration(hours: 2)),
+              ),
+            ],
+          },
+          {
+            'name': 'Claude and GPT models',
+            'buckets': [
+              _agyBucket('3p-weekly', 'weekly', 1),
+              _agyBucket('3p-5h', '5h', .4),
+            ],
+          },
+        ]),
+        observedAt: _observed,
+      );
+      final cached =
+          jsonDecode(
+                jsonEncode(
+                  UsageSnapshot(
+                    generatedAt: _observed,
+                    accounts: [account],
+                    coverageNote: 'agy usage',
+                  ).toJson(),
+                ),
+              )
+              as Map<String, dynamic>;
+      for (final source in [
+        account,
+        UsageSnapshot.fromJson(cached).accounts.single,
+      ]) {
+        expect(source.key, agySourceKey);
+        expect(source.provider, 'google-antigravity');
+        expect(source.identityKnown, isFalse);
+        expect(source.issue, isNull);
+        expect(source.fetchedAt, _observed);
+        expect(source.limits.map(source.limitLabel), [
+          'week · Gemini Models',
+          '5h · Gemini Models',
+          'week · Claude and GPT models',
+          '5h · Claude and GPT models',
+        ]);
+        expect(
+          source.limits.map(
+            (limit) => limit.valueText(LayerMode.remaining, _observed),
+          ),
+          ['71%', '25%', '100%', '40%'],
+        );
+        // Only a full bucket without a reset time has an unstarted window.
+        expect(
+          source.limits.map(
+            (limit) => limit.valueText(LayerMode.reset, _observed),
+          ),
+          ['3天4時', '2時0分', '7天0時', '無重置時間'],
+        );
+        expect(source.limits.map((limit) => limit.resetState(_observed)), [
+          ResetState.upcoming,
+          ResetState.upcoming,
+          ResetState.notStarted,
+          ResetState.unknown,
+        ]);
+        expect(
+          source.limits[1].barFraction(LayerMode.reset, _observed),
+          closeTo(.4, 1e-9),
+        );
+      }
+    });
+
+    test('a bucket without quota stays missing rather than zero', () {
+      final account = UsageAccount.fromAgyJson(
+        _agyUsage([
+          {
+            'name': 'Gemini Models',
+            'buckets': [
+              _agyBucket('gemini-weekly', 'weekly', null),
+              {'window': '5h', 'remaining_fraction': .5},
+            ],
+          },
+        ]),
+        observedAt: _observed,
+      );
+      final limit = account.limits.single;
+      expect(limit.valueText(LayerMode.remaining, _observed), '無資料');
+      expect(limit.fraction(LayerMode.used), isNull);
+      expect(limit.resetState(_observed), ResetState.unknown);
+      expect(account.issue, '部分用量資料格式無法辨識；缺值不代表零。');
+      expect(
+        () => UsageAccount.fromAgyJson({
+          'status': 'SUCCESS',
+        }, observedAt: _observed),
+        throwsA(predicate<Object>((error) => error.toString().contains('agy'))),
+      );
+    });
+
+    test(
+      'agy usage joins the OMP query as an unidentified source',
+      () async {
+        final omp = await ompUsage();
+        final quota = File('${directory.path}/agy.json');
+        await quota.writeAsString(
+          jsonEncode(
+            _agyUsage([
+              {
+                'name': 'Gemini Models',
+                'buckets': [_agyBucket('gemini-5h', '5h', .5)],
+              },
+            ]),
+          ),
+        );
+        final agy = await _fixtureExecutable(
+          directory,
+          '[ "\$*" = "usage --json" ] || exit 9\nexec /bin/cat "${quota.path}"',
+          name: 'fixture-agy',
+        );
+        final adapter = OmpAdapter(
+          executable: omp.path,
+          agyExecutable: agy.path,
+        );
+        final snapshot = await adapter.fetch().timeout(
+          const Duration(seconds: 5),
+        );
+        expect(snapshot.accounts.map((account) => account.provider), [
+          'openai-codex',
+          'google-antigravity',
+        ]);
+        final source = snapshot.accounts.last;
+        expect(source.key, agySourceKey);
+        expect(source.identityKnown, isFalse);
+        expect(source.issue, isNull);
+        expect(
+          source.limits.single.valueText(LayerMode.remaining, _observed),
+          '50%',
+        );
+        expect(adapter.agyExecutablePath, agy.path);
+
+        final withoutAgy = OmpAdapter(
+          executable: omp.path,
+          agyExecutable: '${directory.path}/missing-agy',
+        );
+        final ompOnly = await withoutAgy.fetch().timeout(
+          const Duration(seconds: 5),
+        );
+        expect(ompOnly.accounts.map((account) => account.provider), [
+          'openai-codex',
+        ]);
+        expect(withoutAgy.agyExecutablePath, isNull);
+      },
+      skip: !(Platform.isMacOS || Platform.isLinux),
+    );
+
+    test(
+      'an agy failure keeps OMP accounts and never exposes agy stderr',
+      () async {
+        const secret = 'SECRET_AGY_STDERR_TEST_SENTINEL';
+        final agy = await _fixtureExecutable(
+          directory,
+          'printf "$secret" >&2\nexit 1',
+          name: 'fixture-agy',
+        );
+        final snapshot = await OmpAdapter(
+          executable: (await ompUsage()).path,
+          agyExecutable: agy.path,
+        ).fetch().timeout(const Duration(seconds: 5));
+        expect(snapshot.accounts.first.provider, 'openai-codex');
+        expect(snapshot.accounts.first.limits, isNotEmpty);
+        final source = snapshot.accounts.last;
+        expect(source.key, agySourceKey);
+        expect(source.limits, isEmpty);
+        expect(source.issue, contains('agy 用量查詢失敗'));
+        expect(jsonEncode(snapshot.toJson()), isNot(contains(secret)));
+      },
+      skip: !(Platform.isMacOS || Platform.isLinux),
+    );
+
+    test(
+      'cancelling the OMP query also kills the agy child',
+      () async {
+        final omp = await _fixtureExecutable(directory, 'exec /bin/sleep 120');
+        final agy = await _fixtureExecutable(
+          directory,
+          'printf "%s" "\$\$" > "\$0.pid"\nexec /bin/sleep 120',
+          name: 'fixture-agy',
+        );
+        final adapter = OmpAdapter(
+          executable: omp.path,
+          agyExecutable: agy.path,
+        );
+        final completion = expectLater(
+          adapter.fetch(),
+          throwsA(
+            predicate<Object>((error) => error.toString().contains('已取消')),
+          ),
+        );
+        try {
+          final marker = File('${agy.path}.pid');
+          await _waitUntil(
+            () => marker.existsSync() && marker.readAsStringSync().isNotEmpty,
+          );
+          final childPid = int.parse(await marker.readAsString());
+          adapter.cancel();
+          await completion.timeout(const Duration(seconds: 5));
+          await _waitUntil(
+            () => !Process.killPid(childPid, ProcessSignal.sigcont),
+          );
         } finally {
           adapter.cancel();
         }

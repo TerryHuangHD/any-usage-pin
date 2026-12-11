@@ -353,6 +353,92 @@ void main() {
     expect(cards().single['pinned'], isTrue);
   });
 
+  test('agy usage pins as an Antigravity source through query failures', () {
+    UsageSnapshot usage({String? issue, bool reported = true}) => UsageSnapshot(
+      generatedAt: observed,
+      coverageNote: '',
+      accounts: [
+        UsageAccount(
+          key: 'member',
+          provider: 'anthropic',
+          displayName: 'Claude',
+          email: 'member@example.invalid',
+          identityKnown: true,
+          fetchedAt: observed,
+        ),
+        if (reported)
+          UsageAccount(
+            key: agySourceKey,
+            provider: 'google-antigravity',
+            displayName: 'google-antigravity',
+            fetchedAt: issue == null ? observed : null,
+            issue: issue,
+            limits: [
+              if (issue == null)
+                UsageLimit(
+                  id: 'gemini-weekly',
+                  label: 'Gemini Models',
+                  windowId: 'weekly',
+                  unit: 'percent',
+                  status: 'ok',
+                  fetchedAt: observed,
+                  remainingFraction: .71,
+                ),
+            ],
+          ),
+      ],
+    );
+    const pin = PinPreference(
+      id: 'agy',
+      accountKey: agySourceKey,
+      top: PinLayer(
+        text: PinMetric(limitId: 'gemini-weekly', mode: LayerMode.remaining),
+      ),
+    );
+    controller.preferences = Preferences(pins: [pin]);
+    Map<String, Object?> card() =>
+        (controller.panelView()['accounts'] as List).last
+            as Map<String, Object?>;
+    Object? quota() =>
+        (controller.pinView(pin)['layers'] as List).single['text'];
+    String tooltip() => controller.pinView(pin)['tooltip'] as String;
+
+    controller.snapshot = usage();
+    final targets = Map.fromEntries(
+      controller.pinTargets(controller.orderedAccounts()),
+    );
+    expect(targets.keys, ['member', agySourceKey]);
+    expect(
+      controller.pinTargetLabel(agySourceKey, targets[agySourceKey]),
+      'Antigravity · 來源用量',
+    );
+    expect(quota(), '71%');
+    expect(controller.pinView(pin)['provider'], 'google-antigravity');
+    expect(card()['pinned'], isTrue);
+    expect(card()['warning'], isNull);
+    expect((card()['limits'] as List).single['label'], 'week · Gemini Models');
+
+    // A failed agy query keeps the binding and explains the missing value.
+    const failure = 'agy 用量查詢失敗，請在 agy 檢查登入與網路狀態。';
+    controller.snapshot = usage(issue: failure);
+    expect(quota(), '無資料');
+    expect(tooltip(), contains(failure));
+    expect(card()['pinned'], isTrue);
+    expect(card()['warning'], failure);
+
+    controller.snapshot = usage(reported: false);
+    expect(
+      controller.pinTargets(controller.orderedAccounts()).map((t) => t.key),
+      ['member'],
+    );
+    expect(quota(), '無資料');
+    expect(tooltip(), contains('目前沒有 agy 回報的 Antigravity 用量'));
+    expect(
+      controller.pinTargetLabel(agySourceKey, null),
+      'Antigravity · 來源用量（目前不可用）',
+    );
+  });
+
   test('hidden meters reappear at reset deadline without refilling quota', () {
     final account = project([
       UsageLimit(

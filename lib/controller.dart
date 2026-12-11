@@ -8,7 +8,29 @@ import 'native_bridge.dart';
 
 const _openCodeGo = 'opencode-go';
 const _openCodeGoSourcePin = 'source:$_openCodeGo';
-const _openCodeGoSourceLabel = 'OpenCode Go · 來源用量';
+
+typedef _Source = ({
+  String provider,
+  String label,
+  String scope,
+  String unavailable,
+});
+
+// Usage pinned by its source because the report does not identify an account.
+const _sources = <String, _Source>{
+  _openCodeGoSourcePin: (
+    provider: _openCodeGo,
+    label: 'OpenCode Go · 來源用量',
+    scope: '只顯示 OMP 目前回報的唯一一組 OpenCode Go 用量，不綁定個別帳號。',
+    unavailable: '沒有唯一一組可用的 OpenCode Go 用量，已保留來源 pin。',
+  ),
+  agySourceKey: (
+    provider: 'google-antigravity',
+    label: 'Antigravity · 來源用量',
+    scope: '只顯示 agy CLI 目前登入帳號的 Antigravity 用量，不綁定個別帳號。',
+    unavailable: '目前沒有 agy 回報的 Antigravity 用量，已保留來源 pin。',
+  ),
+};
 
 const providerNames = <String, String>{
   'anthropic': 'Claude',
@@ -79,6 +101,9 @@ class UsageController extends ChangeNotifier {
   String get profile => _adapter?.profile ?? 'default';
   String? get executablePath =>
       _adapter is OmpAdapter ? (_adapter as OmpAdapter).executablePath : null;
+  String? get agyExecutablePath => _adapter is OmpAdapter
+      ? (_adapter as OmpAdapter).agyExecutablePath
+      : null;
 
   Future<void> initialize({bool open = false}) async {
     try {
@@ -318,7 +343,11 @@ class UsageController extends ChangeNotifier {
     return null;
   }
 
-  UsageAccount? get _openCodeGoSource {
+  UsageAccount? _sourceAccount(String key) {
+    // agy reports only the account its CLI has signed in, whereas OMP may report
+    // several OpenCode Go subscriptions, none of which then stands for the source.
+    if (key == agySourceKey) return findAccount(key);
+    if (key != _openCodeGoSourcePin) return null;
     UsageAccount? source;
     for (final account in snapshot?.accounts ?? const <UsageAccount>[]) {
       if (account.provider != _openCodeGo ||
@@ -338,22 +367,23 @@ class UsageController extends ChangeNotifier {
     for (final account in accounts) {
       if (account.identityKnown) yield MapEntry(account.key, account);
     }
-    final source = _openCodeGoSource;
-    if (source != null) yield MapEntry(_openCodeGoSourcePin, source);
+    for (final key in _sources.keys) {
+      final source = _sourceAccount(key);
+      if (source != null) yield MapEntry(key, source);
+    }
   }
 
   UsageAccount? findPinAccount(String key) =>
-      key == _openCodeGoSourcePin ? _openCodeGoSource : findAccount(key);
+      _sources.containsKey(key) ? _sourceAccount(key) : findAccount(key);
 
   String pinTargetLabel(
     String key,
     UsageAccount? account, {
     Preferences? settings,
   }) {
-    if (key == _openCodeGoSourcePin) {
-      return account == null
-          ? '$_openCodeGoSourceLabel（目前不可用）'
-          : _openCodeGoSourceLabel;
+    final source = _sources[key];
+    if (source != null) {
+      return account == null ? '${source.label}（目前不可用）' : source.label;
     }
     if (account == null) return '原帳號目前不可用';
     final provider = providerName(account.provider);
@@ -415,25 +445,23 @@ class UsageController extends ChangeNotifier {
 
   Map<String, Object?> pinView(PinPreference pin, {Preferences? settings}) {
     final prefs = settings ?? preferences;
-    final sourcePin = pin.accountKey == _openCodeGoSourcePin;
+    final source = _sources[pin.accountKey];
     final account = findPinAccount(pin.accountKey);
     final known =
-        account ?? (sourcePin ? null : _lastKnownAccounts[pin.accountKey]);
-    final label = sourcePin || known == null
+        account ?? (source == null ? _lastKnownAccounts[pin.accountKey] : null);
+    final label = source != null || known == null
         ? ''
         : accountLabel(known, settings: prefs);
-    final providerLabel = sourcePin || known == null
+    final providerLabel = source != null || known == null
         ? null
         : providerName(known.provider);
-    final title = sourcePin
-        ? _openCodeGoSourceLabel
-        : label.isNotEmpty
-        ? label
-        : providerLabel ?? '目前找不到帳號';
+    final title =
+        source?.label ??
+        (label.isNotEmpty ? label : providerLabel ?? '目前找不到帳號');
     final layers = <Map<String, Object?>>[];
     final tooltip = <String>[
       title,
-      if (sourcePin) '只顯示 OMP 目前回報的唯一一組 OpenCode Go 用量，不綁定個別帳號。',
+      ?source?.scope,
       if (label.isNotEmpty) ?providerLabel,
     ];
     UsageLimit? findLimit(PinMetric? metric) {
@@ -525,11 +553,7 @@ class UsageController extends ChangeNotifier {
       });
     }
     if (account == null) {
-      tooltip.add(
-        sourcePin
-            ? '沒有唯一一組可用的 OpenCode Go 用量，已保留來源 pin。'
-            : '目前清單找不到這個帳號，pin 未自動改綁。',
-      );
+      tooltip.add(source?.unavailable ?? '目前清單找不到這個帳號，pin 未自動改綁。');
     }
     if (known != null) {
       tooltip.add('來源更新：${ageText(known.fetchedAt, now)}');
@@ -542,7 +566,7 @@ class UsageController extends ChangeNotifier {
     if (error != null) tooltip.add('查詢失敗，保留上次已知資料。');
     return {
       'id': pin.id,
-      'provider': sourcePin ? _openCodeGo : known?.provider ?? 'unknown',
+      'provider': source?.provider ?? known?.provider ?? 'unknown',
       'title': title,
       'tooltip': tooltip.join('\n'),
       'showIcon': pin.showIcon,
@@ -556,7 +580,9 @@ class UsageController extends ChangeNotifier {
 
   Map<String, Object?> panelView() {
     final pinnedKeys = preferences.pins.map((pin) => pin.accountKey).toSet();
-    final openCodeGoSource = _openCodeGoSource;
+    final sourcePins = {
+      for (final key in _sources.keys) ?_sourceAccount(key): key,
+    };
     final refreshAt = nextRefresh;
     final String refreshStatus;
     if (loading) {
@@ -596,11 +622,7 @@ class UsageController extends ChangeNotifier {
           : 'OMP 未回報可查詢的帳號；不代表所有登入的 provider 都沒有配額。',
       'accounts': [
         for (final account in orderedAccounts())
-          _panelAccount(
-            account,
-            pinnedKeys,
-            sourcePinnable: identical(account, openCodeGoSource),
-          ),
+          _panelAccount(account, pinnedKeys, sourcePin: sourcePins[account]),
       ],
     };
   }
@@ -668,7 +690,7 @@ class UsageController extends ChangeNotifier {
   Map<String, Object?> _panelAccount(
     UsageAccount account,
     Set<String> pinnedKeys, {
-    required bool sourcePinnable,
+    required String? sourcePin,
   }) {
     final hidden =
         preferences.accountPreferences[account.key]?.hiddenLimitIds.toSet() ??
@@ -677,7 +699,7 @@ class UsageController extends ChangeNotifier {
       ?_oauthReloginWarning(account),
       if (account.issue != null) account.issue!,
       if (account.disabled && account.issue == null) 'OMP 已停用此憑證；請到 OMP 處理登入。',
-      if (!account.identityKnown && !sourcePinnable) '來源缺少可靠帳號識別，無法釘選到選單列。',
+      if (!account.identityKnown && sourcePin == null) '來源缺少可靠帳號識別，無法釘選到選單列。',
     ];
     final supportsResetCredits =
         account.provider == 'openai-codex' || account.provider == 'anthropic';
@@ -733,7 +755,7 @@ class UsageController extends ChangeNotifier {
           '${accountStale(account) ? '舊資料 · ' : ''}${ageText(account.fetchedAt, now)}',
       'pinned':
           pinnedKeys.contains(account.key) ||
-          sourcePinnable && pinnedKeys.contains(_openCodeGoSourcePin),
+          sourcePin != null && pinnedKeys.contains(sourcePin),
       'warning': warnings.isEmpty ? null : warnings.join('\n'),
       'needsAttention': needsAttention || account.limits.isEmpty,
       'emptyMessage': account.limits.isEmpty
